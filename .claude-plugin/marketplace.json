@@ -1,0 +1,16 @@
+{
+  "name": "agent-calibration",
+  "owner": {
+    "name": "arturoabreuhd"
+  },
+  "metadata": {
+    "description": "agent-calibration: measure how calibrated your AI agents' probabilities are."
+  },
+  "plugins": [
+    {
+      "name": "agent-calibration",
+      "source": "./",
+      "description": "Log agents' probabilities before the outcome, resolve later, score calibration per agent and model."
+    }
+  ]
+}

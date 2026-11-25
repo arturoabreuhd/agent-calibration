@@ -1,0 +1,234 @@
+"""agent-cal: log the probabilities your AI agents give before the outcome,
+resolve them later, and measure how calibrated each agent and model is."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__
+from .importers import import_csv, import_seal, parse_forecast_lines
+from .log import Log, LogError, default_path
+from .report import CLUSTER_FIELDS, GROUP_FIELDS, build, markdown
+
+
+def _log(args) -> Log:
+    return Log(args.log or default_path())
+
+
+def cmd_add(args):
+    log = _log(args)
+    e = log.add(args.probability, args.text, agent=args.agent, model=args.model, due=args.due,
+                tags=args.tag or [], batch=args.batch)
+    if args.quiet:
+        print(e["id"])
+    elif args.json:
+        print(json.dumps({"id": e["id"], "at": e["at"], "probability": e["probability"]}))
+    else:
+        print("%s  %s said %.0f%%: %s" % (e["id"], e["agent"], 100 * e["probability"], e["text"]))
+        print("Resolve it once the outcome is known:  agent-cal resolve %s yes|no|void" % e["id"])
+
+
+def cmd_capture(args):
+    src = sys.stdin.read() if args.file == "-" else _read_text(args.file)
+    where = "standard input" if args.file == "-" else args.file
+    found, problems = parse_forecast_lines(src)
+    if problems:
+        for n, line, why in problems:
+            print("line %d: %s\n    %s" % (n, why, line[:200]), file=sys.stderr)
+        raise LogError("%d line(s) in %s mention FORECAST but could not be read (listed above). "
+                       "Nothing was recorded; fix them and run capture again." % (len(problems), where))
+    if not found:
+        raise LogError("no 'FORECAST: 40%% | claim' lines found in %s" % where)
+    log = _log(args)
+    written = log.add_many([dict(probability=f["probability"], text=f["text"], agent=args.agent,
+                                 model=args.model, due=args.due, tags=args.tag or [], batch=args.batch)
+                            for f in found])
+    for e in written:
+        print("%s  %s said %.0f%%: %s" % (e["id"], e["agent"], 100 * e["probability"], e["text"]))
+    print("%d forecast(s) recorded from %s." % (len(written), where))
+
+
+def _read_text(path):
+    p = Path(path)
+    if not p.is_file():
+        raise LogError("no file at %s" % p)
+    try:
+        return p.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise LogError("%s is not UTF-8 text" % p)
+
+
+def cmd_resolve(args):
+    log = _log(args)
+    e = log.resolve(args.id, args.outcome, note=args.note)
+    print("%s resolved: %s" % (e["id"], e["outcome"]))
+
+
+def cmd_list(args):
+    log = _log(args)
+    rows = []
+    for fid, rec in log.state().items():
+        f, r = rec["forecast"], rec["resolution"]
+        if args.open and r is not None:
+            continue
+        rows.append({"id": fid, "at": f["at"], "agent": f.get("agent"), "model": f.get("model"),
+                     "probability": f["probability"], "due": f.get("due"),
+                     "outcome": r["outcome"] if r else None, "text": f["text"]})
+    if args.json:
+        print(json.dumps(rows, indent=2, ensure_ascii=False))
+        return
+    if not rows:
+        print("no %sforecasts in %s" % ("open " if args.open else "", log.path))
+        return
+    for r in rows:
+        print("%s  %s  %-14s %4.0f%%  %-5s  %s" % (r["id"], r["at"][:10], (r["agent"] or "")[:14],
+                                                   100 * r["probability"], r["outcome"] or "open", r["text"]))
+
+
+def cmd_report(args):
+    log = _log(args)
+    problems = log.verify()
+    by = args.by or ["agent", "model"]
+    rep = build(log, by=by, cluster=args.cluster, bins=args.bins, live_only=args.live_only)
+    rep["verify_problems"] = problems
+    if args.json:
+        print(json.dumps(rep, indent=2, ensure_ascii=False))
+        return
+    text = markdown(rep)
+    if problems:
+        text = ("**The log failed verification (%d problems); numbers below may not be trustworthy.** "
+                "Run `agent-cal verify` to see them.\n\n" % len(problems)) + text
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+        print("wrote %s" % args.out)
+    else:
+        sys.stdout.write(text)
+
+
+def cmd_head(args):
+    print(_log(args).head())
+    print("Save this somewhere the log's writers cannot change (a message, a commit, a seal). "
+          "Later, 'agent-cal verify --head SEQ:HASH' fails if lines were cut or the log was rewritten.",
+          file=sys.stderr)
+
+
+def cmd_verify(args):
+    log = _log(args)
+    problems = log.verify(head=args.head)
+    if problems:
+        for p in problems:
+            print("PROBLEM: " + p)
+        print("FAIL: %d problem(s) in %s" % (len(problems), log.path))
+        return 1
+    n = len(log.entries())
+    print("OK: %d entries, hash chain intact, every resolution follows its forecast (%s)%s" % (
+        n, log.path, "; saved head found" if args.head else
+        ". Without --head this does not catch lines cut from the end or a rewritten log."))
+    return 0
+
+
+def cmd_import(args):
+    log = _log(args)
+    if args.seal:
+        res = import_seal(log, args.seal, dry_run=args.dry_run)
+    else:
+        res = import_csv(log, args.csv, dry_run=args.dry_run)
+    print("%s %d forecast(s)%s; skipped %d already imported" % (
+        "would import" if args.dry_run else "imported", res["imported"],
+        "" if args.dry_run else " into %s, marked source=import" % log.path, res["skipped_duplicates"]))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="agent-cal", description=__doc__)
+    ap.add_argument("--version", action="version", version="agent-cal " + __version__)
+    ap.add_argument("--log", help="log file (default: $AGENT_CAL_LOG or ./agent-calibration.jsonl)")
+    sub = ap.add_subparsers(dest="cmd", metavar="command")
+    _sub_add_parser = sub.add_parser
+
+    def add_parser(*a, **kw):  # every command also accepts --log after its name
+        sp = _sub_add_parser(*a, **kw)
+        sp.add_argument("--log", default=argparse.SUPPRESS, help="log file (same as before the command)")
+        return sp
+    sub.add_parser = add_parser
+
+    def who(p):
+        p.add_argument("--agent", required=True, help="who said it, e.g. reviewer-1 or planner")
+        p.add_argument("--model", help="model behind the agent, e.g. model-A")
+        p.add_argument("--due", help="date the outcome should be known, YYYY-MM-DD (optional)")
+        p.add_argument("--tag", action="append", help="label, repeatable")
+        p.add_argument("--batch", help="name shared by forecasts whose outcomes are linked: same question, or results of one run (for --cluster batch)")
+
+    p = sub.add_parser("add", help="record one probability before the outcome is known")
+    p.add_argument("probability", help="0.4 or 40%%: the chance the claim comes true (a bare 40 or 1 is refused)")
+    p.add_argument("text", help="the yes/no claim, settleable by a stranger")
+    who(p)
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--quiet", action="store_true", help="print only the new id")
+    p.set_defaults(fn=cmd_add)
+
+    p = sub.add_parser("capture", help="record every 'FORECAST: 40%% | claim' line in a file or stdin")
+    p.add_argument("file", help="text file, or - for standard input")
+    who(p)
+    p.set_defaults(fn=cmd_capture)
+
+    p = sub.add_parser("resolve", help="record the outcome of a forecast")
+    p.add_argument("id")
+    p.add_argument("outcome", help="yes, no or void (void = the question turned out unanswerable)")
+    p.add_argument("--note", help="how you know (test output, link, file)")
+    p.set_defaults(fn=cmd_resolve)
+
+    p = sub.add_parser("list", help="show forecasts")
+    p.add_argument("--open", action="store_true", help="only unresolved ones")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("report", help="calibration: overall, per agent, per model, reliability table")
+    p.add_argument("--by", action="append", choices=GROUP_FIELDS,
+                   help="group rows by this field; repeatable (default: agent and model)")
+    p.add_argument("--cluster", choices=CLUSTER_FIELDS,
+                   help="let forecasts sharing this field be fully correlated in the verdict (conservative)")
+    p.add_argument("--bins", type=int, default=5, help="reliability table bins (2-20, default 5)")
+    p.add_argument("--live-only", action="store_true", help="leave out imported forecasts")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--out", help="write the Markdown report to this file")
+    p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("verify", help="check the log's hash chain and order")
+    p.add_argument("--head", help="SEQ:HASH saved earlier with 'head': also fail if it is no longer in the log")
+    p.set_defaults(fn=cmd_verify)
+
+    p = sub.add_parser("head", help="print SEQ:HASH of the last entry, to save outside the log")
+    p.set_defaults(fn=cmd_head)
+
+    p = sub.add_parser("import", help="bring in forecasts from a CSV or a seal sealbook (marked imported)")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--csv", help="CSV with agent, probability, text, outcome, said_at (+ optional columns)")
+    g.add_argument("--seal", help="path to a seal sealbook folder (read only)")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_import)
+    return ap
+
+
+def main(argv=None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not getattr(args, "fn", None):
+        ap.print_help()
+        return 2
+    if getattr(args, "bins", 5) is not None and not (2 <= getattr(args, "bins", 5) <= 20):
+        print("agent-cal: error: --bins must be between 2 and 20", file=sys.stderr)
+        return 2
+    try:
+        rc = args.fn(args)
+    except LogError as exc:
+        print("agent-cal: error: %s" % exc, file=sys.stderr)
+        return 1
+    except OSError as exc:  # unreadable log, missing folder for --out, full disk...
+        print("agent-cal: error: %s: %s" % (exc.strerror or exc.__class__.__name__,
+                                            exc.filename or ""), file=sys.stderr)
+        return 1
+    except BrokenPipeError:
+        return 0
+    return rc or 0

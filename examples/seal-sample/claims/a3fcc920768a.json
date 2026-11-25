@@ -1,0 +1,1 @@
+{"author":"demo-agent","created_at":"2026-01-05T09:35:00Z","due":null,"kind":"rule","probability":null,"resolve":null,"salt":"590182d80b1b941e5455583b623f5a2e","seal_format":1,"tags":[],"text":"deploy only after two approvals"}

@@ -1,0 +1,1 @@
+{"author":"demo-agent","created_at":"2026-01-05T09:05:00Z","due":"2026-01-20","kind":"prediction","probability":0.35,"resolve":null,"salt":"3f0d2d7c2e541f40b459fcf5d8b8de95","seal_format":1,"tags":["sample"],"text":"the release candidate passes the full test suite on its first CI run"}

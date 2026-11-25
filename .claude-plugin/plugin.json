@@ -1,0 +1,8 @@
+{
+  "name": "agent-calibration",
+  "version": "0.2.0",
+  "description": "Log the probabilities your AI agents give before the outcome, resolve them later, and measure calibration per agent and per model (Brier vs base rate, average bias with an exact test, reliability table).",
+  "author": { "name": "arturoabreuhd" },
+  "license": "MIT",
+  "keywords": ["calibration", "forecasting", "brier", "agents", "subagents", "overconfidence"]
+}

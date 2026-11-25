@@ -1,0 +1,1 @@
+{"author":"demo-agent","created_at":"2026-01-05T09:20:00Z","due":"2026-01-23","kind":"prediction","probability":0.8,"resolve":null,"salt":"7794406b84c49f4bb8c23bc14c81171f","seal_format":1,"tags":["sample"],"text":"the flaky login test fails again within 20 reruns"}

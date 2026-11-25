@@ -1,0 +1,477 @@
+"""The forecast log: an append-only, hash-chained JSON Lines file.
+
+Each line is one entry, written as canonical JSON (sorted keys, no spaces).
+Every entry carries the hash of the line before it (``prev``) and its own
+hash (``entry_hash``).
+
+What the chain catches, and what it does not:
+
+* ``verify`` catches a line in the middle of the file that was edited,
+  deleted, inserted or moved by hand, and a log whose lines are malformed.
+* It does **not** catch lines cut from the end of the file, or a log rewritten
+  from scratch with every hash recomputed. Only a head (``SEQ:HASH``, from
+  ``head``) saved somewhere the writer cannot change catches those:
+  ``verify --head SEQ:HASH`` fails if that entry is no longer in the log.
+* Times come from this computer's clock.
+
+Writers take an exclusive lock on the log file (``fcntl.flock`` on POSIX,
+``msvcrt.locking`` on Windows), so several processes can add forecasts to one
+log at the same time.
+
+Two entry types:
+
+* ``forecast``: who said it (``agent``, ``model``), the probability (0..1)
+  that a yes/no claim comes true, the claim ``text``, optional ``due`` date,
+  ``tags`` and ``batch``, and ``source`` ("live" or "import").
+* ``resolve``: the outcome of one forecast: ``yes``, ``no`` or ``void``.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
+
+try:  # POSIX
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
+    import msvcrt
+
+LOG_FORMAT = 1
+GENESIS = "0" * 64
+OUTCOMES = ("yes", "no", "void")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._:/@+-]{0,79}$")
+_DECIMAL = re.compile(r"^(\d+\.\d+|\.\d+)$")
+_PERCENT = re.compile(r"^(\d+(\.\d+)?|\.\d+)$")
+_HEX12 = re.compile(r"^[0-9a-f]{12}$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class LogError(Exception):
+    """A problem the user can fix; the CLI prints it without a traceback."""
+
+
+def canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(s) -> datetime:
+    try:
+        dt = datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        raise LogError("bad timestamp %r: expected YYYY-MM-DDTHH:MM:SSZ (UTC)" % (s,))
+    return dt.replace(tzinfo=timezone.utc)
+
+
+def parse_date(s) -> str:
+    """Validate an ISO date (YYYY-MM-DD) and return it unchanged."""
+    if not isinstance(s, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        raise LogError("bad date %r: use YYYY-MM-DD (for example 2027-01-31)" % (s,))
+    try:
+        date.fromisoformat(s)
+    except ValueError:
+        raise LogError("bad date %r: no such day" % (s,))
+    return s
+
+
+def parse_probability(value) -> float:
+    """Accept a decimal with a point (0.4, 1.0, .05) or a percentage with the
+    sign (40%, 7.5 %). European 0,4 is read as 0.4.
+
+    A bare whole number ("40", "1", "0") is refused: "1" could mean 1% or
+    certainty, and guessing would corrupt the log. Python ints are refused for
+    the same reason; pass 1.0 or "100%"."""
+    if isinstance(value, bool) or isinstance(value, int):
+        raise LogError("probability %r is ambiguous: write a decimal (0.4, 1.0) or a percentage "
+                       "with the sign (40%%)" % (value,))
+    if isinstance(value, float):
+        p = value
+    else:
+        s = str(value).strip()
+        if re.fullmatch(r"0,\d+", s):
+            s = s.replace(",", ".")  # 0,4 written the European way
+        pct = s.endswith("%")
+        if pct:
+            s = s[:-1].strip()
+            if not _PERCENT.match(s):
+                raise LogError("probability %r is not a percentage: use 40%% or 7.5%%" % (value,))
+            p = float(s) / 100.0
+        elif _DECIMAL.match(s):
+            p = float(s)
+        elif re.fullmatch(r"\d+", s):
+            raise LogError("probability %r is ambiguous: write a decimal (0.4, 1.0) or a percentage "
+                           "with the sign (40%%)" % (value,))
+        else:
+            raise LogError("probability %r is not a number: use 0.4 or 40%%" % (value,))
+    if p != p or p < 0 or p > 1:
+        raise LogError("probability must be between 0 and 1 (or 0%% and 100%%), got %r" % (value,))
+    return round(p, 6)
+
+
+def parse_name(value, what: str, required: bool) -> Optional[str]:
+    if value is None or str(value).strip() == "":
+        if required:
+            raise LogError("%s is required (for example: --%s reviewer-1)" % (what, what))
+        return None
+    v = str(value).strip()
+    if not _NAME.match(v):
+        raise LogError("%s %r: use 1-80 letters, digits, spaces or . _ : / @ + -" % (what, v))
+    return v
+
+
+def parse_text(text) -> str:
+    text = (text or "").strip() if isinstance(text, str) or text is None else str(text).strip()
+    if not text:
+        raise LogError("the claim text is empty: say what will or will not happen, "
+                       "for example \"all tests in tests/ pass on the first run\"")
+    if len(text) > 2000:
+        raise LogError("claim text is %d characters; keep it under 2000" % len(text))
+    return text
+
+
+def entry_hash(entry: dict) -> str:
+    body = {k: v for k, v in entry.items() if k != "entry_hash"}
+    return sha256_hex(canonical(body))
+
+
+def default_path() -> Path:
+    return Path(os.environ.get("AGENT_CAL_LOG") or "agent-calibration.jsonl")
+
+
+def well_formed(e: dict) -> bool:
+    """Enough structure for reading (state, report). verify says what is wrong."""
+    if not isinstance(e.get("id"), str):
+        return False
+    if e.get("type") == "forecast":
+        p = e.get("probability")
+        return (isinstance(p, (int, float)) and not isinstance(p, bool) and 0 <= p <= 1
+                and isinstance(e.get("text"), str) and isinstance(e.get("agent"), str))
+    if e.get("type") == "resolve":
+        return e.get("outcome") in OUTCOMES
+    return False
+
+
+@contextlib.contextmanager
+def _locked(path: Path):
+    """Exclusive lock on the log for one read-check-append cycle."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(path, "a+b")
+    try:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        else:  # pragma: no cover - Windows
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+        yield fh
+    finally:
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            else:  # pragma: no cover - Windows
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            fh.close()
+
+
+class Log:
+    def __init__(self, path=None, clock: Optional[Callable[[], datetime]] = None,
+                 new_id: Optional[Callable[[], str]] = None):
+        self.path = Path(path) if path is not None else default_path()
+        self.clock = clock or utc_now
+        self.new_id = new_id or (lambda: secrets.token_hex(6))
+
+    # ----- reading -------------------------------------------------------
+    def exists(self) -> bool:
+        return self.path.is_file()
+
+    def _parse(self, data: bytes) -> List[dict]:
+        out = []
+        for n, line in enumerate(data.split(b"\n"), 1):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise LogError("%s line %d is not valid JSON (%s). Was it edited by hand?"
+                               % (self.path, n, exc))
+            if not isinstance(e, dict):
+                raise LogError("%s line %d is not a JSON object" % (self.path, n))
+            e["_line"] = n
+            e["_raw"] = line
+            out.append(e)
+        return out
+
+    def entries(self) -> List[dict]:
+        if self.path.is_dir():
+            raise LogError("%s is a folder; --log needs a file path" % self.path)
+        if not self.path.exists():
+            raise LogError("no log at %s. Record a forecast first (agent-cal add ...), "
+                           "or point to a log with --log PATH or $AGENT_CAL_LOG." % self.path)
+        return self._parse(self.path.read_bytes())
+
+    @staticmethod
+    def _state(entries: List[dict]) -> Dict[str, dict]:
+        st: Dict[str, dict] = {}
+        for e in entries:
+            if not well_formed(e):
+                continue
+            if e["type"] == "forecast" and e["id"] not in st:
+                st[e["id"]] = {"forecast": e, "resolution": None}
+            elif e["type"] == "resolve" and e["id"] in st and st[e["id"]]["resolution"] is None:
+                st[e["id"]]["resolution"] = e
+        return st
+
+    def state(self) -> Dict[str, dict]:
+        """forecast id -> {"forecast": entry, "resolution": entry or None}.
+        Malformed lines are skipped here; ``verify`` reports them."""
+        return self._state(self.entries())
+
+    @staticmethod
+    def _find(st: Dict[str, dict], prefix: str, path) -> str:
+        prefix = (prefix or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{4,12}", prefix):
+            raise LogError("forecast id %r: use the id printed by 'add' (at least 4 hex characters)" % (prefix,))
+        hits = [i for i in st if i.startswith(prefix)]
+        if not hits:
+            raise LogError("no forecast with id %s in %s (see: agent-cal list)" % (prefix, path))
+        if len(hits) > 1:
+            raise LogError("id %s matches %d forecasts; give more characters" % (prefix, len(hits)))
+        return hits[0]
+
+    def find(self, prefix: str) -> str:
+        return self._find(self.state(), prefix, self.path)
+
+    def head(self) -> str:
+        es = self.entries()
+        if not es:
+            raise LogError("%s is empty" % self.path)
+        return "%s:%s" % (es[-1].get("seq"), es[-1].get("entry_hash"))
+
+    # ----- writing -------------------------------------------------------
+    def _write(self, build: Callable[[List[dict], Dict[str, dict]], List[dict]]) -> List[dict]:
+        """Under the lock: read the log, refuse if it fails verification, let
+        ``build`` validate everything and return the new entries (without
+        chain fields), then append them all at once."""
+        with _locked(self.path) as fh:
+            fh.seek(0)
+            data = fh.read()
+            existing = self._parse(data)
+            problems = self._verify(existing)
+            if problems:
+                raise LogError("%s fails verification (%s), so nothing was written. Run "
+                               "'agent-cal verify' to see every problem." % (self.path, problems[0]))
+            new = build(existing, self._state(existing))
+            if existing:
+                prev, seq = existing[-1]["entry_hash"], existing[-1]["seq"] + 1
+            else:
+                prev, seq = GENESIS, 0
+            out, blob = [], b""
+            for e in new:
+                e = dict(e, fmt=LOG_FORMAT, seq=seq, prev=prev)
+                e["entry_hash"] = entry_hash(e)
+                blob += canonical(e) + b"\n"
+                out.append(e)
+                prev, seq = e["entry_hash"], seq + 1
+            if data and not data.endswith(b"\n"):
+                blob = b"\n" + blob  # never glue a new line onto an unterminated last line
+            fh.seek(0, os.SEEK_END)
+            fh.write(blob)
+            fh.flush()
+            os.fsync(fh.fileno())
+            return out
+
+    def _forecast_entry(self, probability, text, agent, model=None, due=None, tags=(), batch=None,
+                        source="live", at=None) -> dict:
+        p = parse_probability(probability)
+        text = parse_text(text)
+        agent = parse_name(agent, "agent", required=True)
+        model = parse_name(model, "model", required=False)
+        batch = parse_name(batch, "batch", required=False)
+        clean_tags = sorted({parse_name(t, "tag", required=True) for t in (tags or []) if str(t).strip()})
+        if due is not None:
+            due = parse_date(due)
+        if source not in ("live", "import"):
+            raise LogError("source must be live or import")
+        entry = {"type": "forecast", "id": None, "at": None, "agent": agent, "model": model,
+                 "probability": p, "text": text, "due": due, "tags": clean_tags,
+                 "batch": batch, "source": source}
+        if source == "import":
+            if at is None:
+                raise LogError("an imported forecast needs the time it was said (said_at)")
+            said = parse_iso(at)
+            if said > self.clock():
+                raise LogError("said_at %s is in the future" % at)
+            entry["said_at"] = iso(said)
+        return entry
+
+    def add_many(self, items: List[dict]) -> List[dict]:
+        """Validate every forecast first; write all of them or none.
+        Each item: probability, text, agent, and optional model, due, tags,
+        batch, source, at."""
+        prepared = [self._forecast_entry(**it) for it in items]
+
+        def build(existing, st):
+            now = iso(self.clock())
+            out = []
+            for e in prepared:
+                fid = self.new_id()
+                while fid in st or any(o["id"] == fid for o in out):
+                    fid = self.new_id()
+                out.append(dict(e, id=fid, at=now))
+            return out
+        return self._write(build)
+
+    def add(self, probability, text: str, agent: str, model: Optional[str] = None,
+            due: Optional[str] = None, tags: Iterable[str] = (), batch: Optional[str] = None,
+            source: str = "live", at: Optional[str] = None) -> dict:
+        return self.add_many([dict(probability=probability, text=text, agent=agent, model=model,
+                                   due=due, tags=tags, batch=batch, source=source, at=at)])[0]
+
+    @staticmethod
+    def _outcome(outcome) -> str:
+        o = (outcome or "").strip().lower()
+        o = {"y": "yes", "true": "yes", "n": "no", "false": "no"}.get(o, o)
+        if o not in OUTCOMES:
+            raise LogError("outcome must be yes, no or void, got %r" % (outcome,))
+        return o
+
+    def resolve(self, fid: str, outcome: str, note: Optional[str] = None,
+                at: Optional[str] = None) -> dict:
+        outcome = self._outcome(outcome)
+        when = parse_iso(at) if at is not None else None
+
+        def build(existing, st):
+            cid = self._find(st, fid, self.path)
+            rec = st[cid]
+            if rec["resolution"] is not None:
+                r = rec["resolution"]
+                raise LogError("forecast %s was already resolved %s at %s. The log is append-only; "
+                               "it cannot be changed." % (cid, r.get("outcome"), r.get("at")))
+            entry = {"type": "resolve", "id": cid, "outcome": outcome, "at": iso(self.clock()),
+                     "note": (note or "").strip() or None}
+            if when is not None:
+                said = rec["forecast"].get("said_at")
+                if said and when < parse_iso(said):
+                    raise LogError("forecast %s: resolved_at %s is before it was said (%s)" % (cid, at, said))
+                entry["resolved_at"] = iso(when)
+            return [entry]
+        return self._write(build)[0]
+
+    def write_pairs(self, pairs: List[Tuple[dict, Optional[dict]]]) -> List[dict]:
+        """Imports: forecasts with their optional resolutions, validated first,
+        written all at once or not at all. Each resolution dict: outcome,
+        note, at (resolved_at)."""
+        prepared = []
+        for f, r in pairs:
+            e = self._forecast_entry(**f)
+            res = None
+            if r is not None:
+                res = {"outcome": self._outcome(r["outcome"]), "note": (r.get("note") or "").strip() or None}
+                if r.get("at"):
+                    w = parse_iso(r["at"])
+                    if e.get("said_at") and w < parse_iso(e["said_at"]):
+                        raise LogError("resolved_at %s is before it was said (%s)" % (r["at"], e["said_at"]))
+                    res["resolved_at"] = iso(w)
+            prepared.append((e, res))
+
+        def build(existing, st):
+            now = iso(self.clock())
+            out, ids = [], set(st)
+            for e, res in prepared:
+                fid = self.new_id()
+                while fid in ids:
+                    fid = self.new_id()
+                ids.add(fid)
+                out.append(dict(e, id=fid, at=now))
+                if res is not None:
+                    out.append(dict(res, type="resolve", id=fid, at=now))
+            return out
+        written = self._write(build)
+        return [e for e in written if e["type"] == "forecast"]
+
+    # ----- checking ------------------------------------------------------
+    def verify(self, head: Optional[str] = None) -> List[str]:
+        """Problems found, empty if none. With ``head`` (SEQ:HASH saved
+        earlier), also fails if that entry is no longer in the log."""
+        entries = self.entries()
+        problems = self._verify(entries)
+        if head is not None:
+            m = re.fullmatch(r"(\d+):([0-9a-f]{64})", head.strip())
+            if not m:
+                raise LogError("--head must look like SEQ:HASH, as printed by 'agent-cal head'")
+            seq, h = int(m.group(1)), m.group(2)
+            match = [e for e in entries if e.get("seq") == seq]
+            if not match or match[0].get("entry_hash") != h:
+                problems.append("the saved head %d:%s… is not in this log: lines were cut from the end "
+                                "or the log was rewritten" % (seq, h[:12]))
+        return problems
+
+    @staticmethod
+    def _verify(entries: List[dict]) -> List[str]:
+        problems: List[str] = []
+        prev, seen = GENESIS, {}
+        for i, e in enumerate(entries):
+            body = {k: v for k, v in e.items() if k not in ("_line", "_raw")}
+            where = "line %d" % e["_line"]
+            if e["_raw"] != canonical(body):
+                problems.append("%s is not in canonical form (re-saved or edited by hand)" % where)
+            if body.get("seq") != i or isinstance(body.get("seq"), bool):
+                problems.append("%s has seq %r, expected %d (a line was deleted, added or moved)"
+                                % (where, body.get("seq"), i))
+            if body.get("prev") != prev:
+                problems.append("%s does not chain to the line before it" % where)
+            h = body.get("entry_hash")
+            if not (isinstance(h, str) and _HEX64.match(h)) or h != entry_hash(body):
+                problems.append("%s was changed after it was written (hash mismatch)" % where)
+            prev = h
+            try:
+                parse_iso(body.get("at"))
+            except LogError:
+                problems.append("%s has a bad time %r" % (where, body.get("at")))
+            t, cid = body.get("type"), body.get("id")
+            if not (isinstance(cid, str) and _HEX12.match(cid)):
+                problems.append("%s has a bad id %r" % (where, cid))
+                continue
+            if t == "forecast":
+                if not well_formed(body):
+                    problems.append("%s is a forecast without a valid probability, text or agent" % where)
+                if body.get("due") is not None:
+                    try:
+                        parse_date(body.get("due"))
+                    except LogError:
+                        problems.append("%s has a bad due date %r" % (where, body.get("due")))
+                if cid in seen:
+                    problems.append("%s repeats forecast id %s" % (where, cid))
+                    continue
+                seen[cid] = False
+            elif t == "resolve":
+                if cid not in seen:
+                    problems.append("%s resolves %s, which has no earlier forecast" % (where, cid))
+                elif seen[cid]:
+                    problems.append("%s resolves %s a second time" % (where, cid))
+                else:
+                    seen[cid] = True
+                if body.get("outcome") not in OUTCOMES:
+                    problems.append("%s has outcome %r (expected yes, no or void)" % (where, body.get("outcome")))
+            else:
+                problems.append("%s has unknown type %r" % (where, t))
+        return problems
