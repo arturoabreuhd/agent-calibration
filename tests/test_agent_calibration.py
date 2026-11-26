@@ -403,7 +403,7 @@ class TestScore(unittest.TestCase):
         self.assertLess(max(abs(full[off + i] - x) for i, x in enumerate(d)), 1e-15)
 
     def test_large_logs_stay_exact(self):
-        """Above 2,000 forecasts the test used to switch to a normal approximation (6.9% false alarms)."""
+        """Above 2,000 forecasts the test used to switch to a normal approximation (size: ATTACKS.md A18)."""
         rng = random.Random(21)
         runs, flagged = 600, 0
         for _ in range(runs):
@@ -413,7 +413,7 @@ class TestScore(unittest.TestCase):
         self.assertEqual(calibration_test([(0.5, 1)] * 2500 + [(0.5, 0)] * 2500)["method"], "exact Poisson-binomial")
 
     def test_clustered_false_alarms_in_the_reviewers_setups(self):
-        """Fully linked batches: 4x10 at 30%, 5x10 at 10%, 10x3 at 30% (were 7.7-8.5%)."""
+        """Fully linked batches: 4x10 at 30%, 5x10 at 10%, 10x3 at 30% (old sizes: ATTACKS.md A17)."""
         for nb, size, p, seed in [(4, 10, 0.3, 31), (5, 10, 0.1, 32), (10, 3, 0.3, 33), (4, 10, 0.7, 34)]:
             rng = random.Random(seed)
             runs, flagged = 2000, 0
@@ -530,7 +530,7 @@ class TestReport(TmpCase):
 class TestCapture(unittest.TestCase):
     def test_formats(self):
         text = ("intro\nFORECAST: 40% | tests pass\n- **FORECAST**: 0.15 | bug reproduces\n"
-                "> forecast: 7 % | x\n1. FORECAST: 90% | numbered\n### FORECAST: 80% | heading\n"
+                "forecast: 7 % | x\n1. FORECAST: 90% | numbered\n### FORECAST: 80% | heading\n"
                 "`FORECAST: 70% | backticks`\nFORECAST - 60% | dash\n• FORECAST: 45% | bullet\n"
                 "  1) FORECAST: 43% | paren\n| FORECAST: 42% | table |\n"
                 "Our forecast is that it works.\n")
@@ -735,6 +735,11 @@ class TestImport(TmpCase):
             {"type": "resolve", "id": "ddd444", "outcome": "yes", "at": "2025-12-01T09:00:00Z"},
             {"type": "resolve", "id": "eee555", "outcome": "yes", "at": "2025-12-01T09:00:00Z"},
         ] + (extra_ledger or [])
+        import hashlib
+        for e in ledger:  # every seal carries the hash of its claim file, as seal writes it
+            f = sb / "claims" / (e["id"] + ".json")
+            if e["type"] == "seal" and f.is_file() and "commitment" not in e:
+                e["commitment"] = hashlib.sha256(f.read_bytes()).hexdigest()
         (sb / "ledger.jsonl").write_text("\n".join(json.dumps(e) for e in ledger) + "\n")
         return sb
 

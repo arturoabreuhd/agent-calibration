@@ -135,9 +135,9 @@ def cmd_correct(args):
 
 def cmd_salvage(args):
     old = _log(args)
-    pairs, left_out = old.salvage_pairs()
+    pairs, left = old.salvage_pairs()
     if not pairs:
-        raise LogError("no readable forecasts in %s" % old.path)
+        raise LogError("no forecast in %s could be rescued" % old.path)
     new = Log(args.to)
     if new.path.exists():
         raise LogError("%s already exists; salvage writes a new log" % new.path)
@@ -145,12 +145,17 @@ def cmd_salvage(args):
         raise LogError("--to must be a new file, not the log being salvaged")
     written = new.write_pairs(pairs)
     n_open = sum(1 for _, r in pairs if r is None)
-    print("copied %d forecast(s) (%d still open) from the readable part of %s into %s, marked "
-          "source=import. %s is left as it was." % (len(written), n_open, old.path, new.path, old.path))
-    if left_out:
-        print("%d line(s) did not match their own hash (edited after they were written) and were left out, "
-              "with any outcome recorded for them." % left_out)
-    print("salvage cannot tell whether lines were deleted from %s, or edited and re-hashed." % old.path)
+    print("copied %d forecast(s) (%d still open) from %s into %s, marked source=import, with new ids. "
+          "%s is left as it was." % (len(written), n_open, old.path, new.path, old.path))
+    print("Left out: %d line(s) that are not readable JSON, %d line(s) that do not match their own hash "
+          "(edited after they were written), %d malformed line(s), %d outcome line(s) whose forecast was "
+          "left out. %d outcome(s) were kept without their time, which was earlier than the forecast's."
+          % (left["unreadable"], left["hash"], left["malformed"], left["orphan"], left["times"]))
+    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"]:
+        print("WARNING: lines were left out, so forecasts or outcomes may be missing from %s. Compare "
+              "'agent-cal list' on it with what you expect before resolving or reporting." % new.path)
+    print("salvage cannot tell whether lines were deleted from %s, or edited and re-hashed; corrections "
+          "are applied but no longer counted in the new log's report." % old.path)
 
 
 def cmd_head(args):
@@ -189,6 +194,9 @@ def cmd_import(args):
     print("Experimental, outside the verdict guarantee: imported forecasts are marked source=import, "
           "because this tool did not see when they were written; 'report --live-only' leaves them out.",
           file=sys.stderr)
+    if args.seal:
+        print("A sealbook's ledger is not verified here: run 'seal verify' on it first. Only each claim "
+              "file is checked against the commitment its seal carries.", file=sys.stderr)
     print("%s %d new forecast(s)%s; %s %d outcome(s) for open forecasts imported earlier; "
           "%d row(s) were already in the log and left as they are" % (
               "would import" if args.dry_run else "imported", res["imported"],
@@ -295,6 +303,7 @@ def main(argv=None) -> int:
     if getattr(args, "bins", 5) is not None and not (2 <= getattr(args, "bins", 5) <= 20):
         print("agent-cal: error: --bins must be between 2 and 20", file=sys.stderr)
         return 2
+    rc = None
     try:
         rc = args.fn(args)
         sys.stdout.flush()  # a closed pipe shows up here, not at interpreter shutdown
@@ -306,7 +315,7 @@ def main(argv=None) -> int:
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         except (OSError, ValueError):
             sys.stdout = open(os.devnull, "w")
-        return 0
+        return rc or 0
     except OSError as exc:  # unreadable log, missing folder for --out, full disk...
         print("agent-cal: error: %s: %s" % (exc.strerror or exc.__class__.__name__,
                                             exc.filename or ""), file=sys.stderr)

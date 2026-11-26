@@ -9,7 +9,8 @@ the file matches and that every test named here exists.
 Reviews: round 1 on version 0.1.0 and round 2 on 0.2.0, two AI reviewers each
 (called A and B here), and round 3 on 0.4.0 (one reviewer, C). Each reviewer
 saw only a clone of the repository, with no context from the author. Round 3
-looked at the first commit of 0.4.0; its findings were fixed in the same version.
+looked at the first commit of 0.4.0 and round 4 (reviewer D) at the second;
+their findings were fixed in the same version.
 """
 
 
@@ -60,7 +61,7 @@ ATTACKS = [
     dict(id="A04", found="round 1, A", title="`capture` crashed when a reply had no FORECAST line",
          attack="The most common failure printed a Python traceback.",
          today="A one-line error; nothing is recorded.", size=None, status=FIXED,
-         tests=["test_errors_have_no_traceback"]),
+         tests=["test_cli_capture_is_all_or_nothing"]),
     dict(id="A05", found="round 1, A and B", title="The t table fallback was looser than it said",
          attack="For degrees of freedom not in the table the code used a smaller critical value and called it stricter.",
          today="There is no t test and no table in the package.", size=None, status=FIXED,
@@ -116,7 +117,7 @@ ATTACKS = [
                 "digits from other scripts were read as numbers.",
          today="A bare whole number is refused, and so is anything that is not ASCII digits with a point or a "
                "percent sign.",
-         size=None, status=FIXED, tests=["test_refused_forms"]),
+         size=None, status=FIXED, tests=["test_refused_forms", "test_no_probability_is_rounded_however_close"]),
     dict(id="A15", found="round 1, A and B", title="The demo did not regenerate the same bytes; the README test checked two lines",
          attack="Running the example rewrote the tracked file with new ids, and only two README rows were compared.",
          today="Ids are seeded; the whole demo report in the README is pasted by a script and compared by a test.",
@@ -199,14 +200,17 @@ ATTACKS = [
          status=DECLARED, tests=["test_lean_flag_next_to_too_sure_carries_a_caveat"]),
     dict(id="A26", found="round 2, B", title="No way to fix a wrong outcome or carry forecasts out of a broken log",
          attack="A mistyped resolution was permanent; a log that failed `verify` stranded its open forecasts.",
-         today="`correct` appends a correction with a note; `salvage` writes a new log.",
+         today="`correct` appends a correction with a note; `salvage` writes a new log. (Round 4 found "
+               "that `salvage` lost intact lines and could refuse an honest log: A48, A49.)",
          size=None, status=FIXED,
          tests=["test_correct_keeps_the_first_outcome_and_is_counted", "test_correct_needs_a_resolution",
                 "test_salvage_copies_the_readable_part_into_a_new_log"]),
     dict(id="A27", found="round 2, B", title="Retrying a command that worked duplicated forecasts",
          attack="Running the same `capture` twice doubled n and made flags easier to get.",
-         today="A forecast identical to one still open is refused unless `--again`.",
-         size=None, status=FIXED, tests=["test_retrying_add_or_capture_does_not_duplicate"]),
+         today="A forecast identical to one still open is refused unless `--again`, in a salvaged log too "
+               "(A50). Only an exact repeat is caught: the same agent, text and probability.",
+         size=None, status=FIXED,
+         tests=["test_retrying_add_or_capture_does_not_duplicate", "test_retry_after_salvage_is_still_refused"]),
     dict(id="A28", found="round 2, A and B", title="A calibrated row shows some flag more often than each test's rate",
          attack="Each row gets two tests; readers act on any flag.",
          today="Unchanged, printed in every report with the worst measured row.",
@@ -220,8 +224,10 @@ ATTACKS = [
          size=None, status=FIXED, tests=["test_certain_and_wrong_is_called_out"]),
     dict(id="A30", found="round 2, B", title="Probabilities were silently rounded",
          attack="0.9999999 was stored as 1.0, and one miss then gave p = 0.",
-         today="A probability with more decimal places than the log stores is refused.",
-         size=None, status=FIXED, tests=["test_probabilities_are_never_rounded"]),
+         today="A probability with more decimal places than the log stores is refused. (Round 4 found a "
+               "tolerance in that check: A47.)",
+         size=None, status=FIXED,
+         tests=["test_probabilities_are_never_rounded", "test_no_probability_is_rounded_however_close"]),
     dict(id="A31", found="round 2, A and B", title="\"FORECASTS:\" and \"My forecast:\" lines were ignored without a word",
          attack="Plausible agent output outside the documented shape was skipped silently.",
          today="A line holding the word forecast or forecasts in any case and a digit, with a `|` or with a "
@@ -263,16 +269,21 @@ ATTACKS = [
          size=None, status=FIXED, tests=["test_list_and_head_say_when_the_log_was_cut"]),
     dict(id="A37", found="round 3, C", title="A forecast restated in a reply's summary was recorded twice",
          attack="`capture` recorded each copy; the copies are fully linked and double n.",
-         today="The same agent, claim and probability twice in one capture stops it with nothing recorded, "
-               "unless `--again`.",
-         size=None, status=FIXED, tests=["test_a_forecast_repeated_inside_one_reply_is_refused"]),
+         today="The same claim twice in one capture stops it with nothing recorded, unless `--again`. "
+               "Claims are compared without case, spacing, markup and final punctuation, whatever their "
+               "probabilities (A53). A reworded restatement is not caught.",
+         size=None, status=FIXED,
+         tests=["test_a_forecast_repeated_inside_one_reply_is_refused",
+                "test_restated_quoted_and_withdrawn_lines_stop_the_capture"]),
     dict(id="A38", found="round 3, C", title="A claim that wrapped onto a second line was cut",
          attack="`capture` read physical lines, so a hard-wrapped claim lost its end; a Unicode line separator "
                 "inside a claim cut it too.",
-         today="A recorded line followed by an indented line that is not a new list item stops the capture. "
-               "Only a newline ends a line; other separators inside a claim are refused. A continuation line "
-               "that is not indented is still not seen.",
-         size=None, status=FIXED, tests=["test_wrapped_or_split_claims_are_refused"]),
+         today="A forecast line followed by any indented line that is not itself a FORECAST line stops the "
+               "capture (A51 widened this). Only a newline ends a line; other separators inside a claim are "
+               "refused. A continuation line that is not indented is still not seen: the README and the "
+               "skill say so.",
+         size=None, status=DECLARED,
+         tests=["test_wrapped_or_split_claims_are_refused", "test_any_indented_line_after_a_forecast_stops_the_capture"]),
     dict(id="A39", found="round 3, C", title="\"Forecasting: 60% | b\" was skipped next to a valid line",
          attack="The README said any line that looks like an attempt stops the capture; only the words forecast "
                 "and forecasts did. A word written with a look-alike or invisible character is also skipped.",
@@ -293,7 +304,8 @@ ATTACKS = [
     dict(id="A42", found="round 3, C", title="A closed pipe still printed an exception",
          attack="`agent-cal list | true` printed \"Exception ignored ... BrokenPipeError\" and exited non-zero, "
                 "though this file listed it as fixed.",
-         today="Output is flushed inside the error handler; the command is silent and exits zero.",
+         today="Output is flushed inside the error handler; the command is silent and keeps its own exit "
+               "code (A56).",
          size=None, status=FIXED, tests=["test_closed_pipe_is_quiet", "test_bad_bytes_on_stdin_and_broken_pipe"]),
     dict(id="A43", found="round 3, C", title="Edges of the Python interface and of the seal import",
          attack="A tag passed as one string became one tag per letter; `resolve(id, True)` raised an "
@@ -326,6 +338,84 @@ ATTACKS = [
                 "of forecasts takes a long time, and every write re-reads the log.",
          today="Unchanged; the README says so under Known limits. No timing is quoted because it depends on the machine.",
          size=None, status=DECLARED, tests=[]),
+    # ---- round 4 (0.4.0, second commit) --------------------------------------
+    dict(id="A47", found="round 4, D (blocking)",
+         title="A probability very close to a stored value was rounded to it",
+         attack="The check added for A30 had a tolerance: a number with thirteen nines was stored as certainty "
+                "and printed back as \"said 100%\", though this file said such numbers are refused.",
+         today="The check uses exact decimal arithmetic on what was written, with no tolerance, for text and "
+               "for Python floats (a float is taken as its shortest decimal form).",
+         size=None, status=FIXED, tests=["test_no_probability_is_rounded_however_close"]),
+    dict(id="A48", found="round 4, D (blocking)",
+         title="`salvage` dropped every line after the first unreadable one, without a count",
+         attack="A junk line in the middle of a log made `salvage` copy only what came before it; intact "
+                "forecasts and outcomes after it were lost, the command exited zero and the new log verified.",
+         today="`salvage` judges each line on its own, keeps every line that is readable and matches its own "
+               "hash, prints how many lines of each kind it left out, and warns when any were.",
+         size=None, status=FIXED,
+         tests=["test_salvage_keeps_intact_lines_after_a_bad_one_and_counts_what_it_drops"]),
+    dict(id="A49", found="round 4, D", title="`salvage` refused a log whose clock had stepped back, and crashed on an odd note",
+         attack="One outcome dated before its forecast blocked the whole salvage, stranding the open "
+                "forecasts; a re-hashed line with a note that is not text printed a traceback.",
+         today="Such an outcome is kept without its time, and counted; a note that is not text is dropped.",
+         size=None, status=FIXED, tests=["test_salvage_after_the_clock_stepped_back_and_with_odd_notes"]),
+    dict(id="A50", found="round 4, D", title="Retrying a capture after `salvage` duplicated every forecast",
+         attack="The duplicate guard looked only at forecasts logged live; `salvage` marks all of them as imported.",
+         today="The guard covers every open forecast.",
+         size=None, status=FIXED, tests=["test_retry_after_salvage_is_still_refused"]),
+    dict(id="A51", found="round 4, D", title="A wrapped claim was still cut when its continuation looked like something else",
+         attack="An indented continuation that began like a list item or a quote, held the word forecast, or "
+                "was indented with other space characters let the cut claim through.",
+         today="Any indented, non-empty line after a forecast line stops the capture unless it is itself a "
+               "FORECAST line. Notes under a forecast must not be indented. An unindented continuation is "
+               "still not seen (A38).",
+         size=None, status=FIXED, tests=["test_any_indented_line_after_a_forecast_stops_the_capture"]),
+    dict(id="A52", found="round 4, D", title="`capture` trimmed characters from the end of a claim",
+         attack="Trailing underscores, asterisks, backticks and pipes were removed, so a claim ending in a "
+                "name with underscores, a glob or inline code was stored changed.",
+         today="The claim is stored as written. Only markup that wraps the whole line is removed, and in a "
+               "table row the claim is its own cell.",
+         size=None, status=FIXED, tests=["test_the_claim_is_stored_as_written"]),
+    dict(id="A53", found="round 4, D", title="A forecast restated with a full stop or a capital was recorded twice",
+         attack="The guard of A37 compared exact text, so a trivial change, or the same claim at another "
+                "probability, got through.",
+         today="See A37: claims in one capture are compared without case, spacing, markup and final punctuation.",
+         size=None, status=FIXED, tests=["test_restated_quoted_and_withdrawn_lines_stop_the_capture"]),
+    dict(id="A54", found="round 4, D", title="Quoted, withdrawn and example lines were recorded as the agent's own",
+         attack="A quoted forecast of another agent, a struck-through forecast and the instruction echoed "
+                "back were all recorded under the agent's name.",
+         today="A quoted line, a struck-through line and a claim that is a placeholder stop the capture. "
+               "Still recorded, and declared: a FORECAST line inside a code block, and a line that denies "
+               "itself in words (\"this is not my FORECAST: ...\"). `capture` attributes every FORECAST line "
+               "it reads to the agent named on the command line.",
+         size=None, status=DECLARED, tests=["test_restated_quoted_and_withdrawn_lines_stop_the_capture"]),
+    dict(id="A55", found="round 4, D", title="Smaller findings of round 4",
+         attack="A sealbook entry with no commitment skipped the check of its claim file; a CSV row cut short "
+                "was imported as open; a very long run of spaces made `capture` slow; a refused first write "
+                "left an empty log file.",
+         today="Each is refused or fixed. The ledger of a sealbook is still not verified here: the command "
+               "says to run `seal verify` first. Import is experimental.",
+         size=None, status=FIXED,
+         tests=["test_long_lines_and_short_rows_are_refused", "test_no_probability_is_rounded_however_close"]),
+    dict(id="A56", found="round 4, D", title="`verify | true` exited zero on a broken log",
+         attack="The fix of A42 returned zero on any closed pipe, whatever the command had found.",
+         today="A closed pipe keeps the command's own exit code.",
+         size=None, status=FIXED, tests=["test_a_closed_pipe_keeps_the_exit_code_of_verify"]),
+    dict(id="A57", found="round 4, D", title="The size given for linked outcomes was not the worst the repository generates",
+         attack="The README quoted one setup; with few batches of rare events, fully linked, the plain report "
+                "flags a calibrated agent in every log.",
+         today="The benchmark has that setup and the README quotes the worst measured row.",
+         size=lambda res, f: "Worst measured row: %d batches of %d forecasts stated at %s, fully linked: the "
+                             "plain report showed a flag in %s of calibrated logs."
+                             % (f["linked_worst"]["batches"], f["linked_worst"]["size"], f["linked_worst"]["stated"],
+                                p1(f["linked_worst"]["plain_either"])),
+         status=DECLARED, tests=["test_known_limits_carry_their_measured_size"]),
+    dict(id="A58", found="round 4, D", title="The tests enforce \"no figure typed by hand\" only in part",
+         attack="The scan covers three documents and allows a list of round values; a test reruns only some "
+                "benchmark rows; the benchmark's parameters are written by hand into sentences.",
+         today="Unchanged in substance. The README now says exactly what each test checks and what only the "
+               "long manual command checks; a row of every section of the benchmark is rerun by the test.",
+         size=None, status=DECLARED, tests=["test_results_file_matches_a_fresh_run_of_sampled_rows"]),
 ]
 
 
@@ -336,15 +426,18 @@ def render(res, f):
            "`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and "
            "no context, and was asked to make the tool give a false answer or to find a claim the code does not "
            "keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); "
-           "round 3 (one reviewer, C) looked at the first commit of 0.4.0, and its findings are fixed or "
-           "declared in the same version. No human statistician has audited it.", "",
+           "rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and "
+           "their findings are fixed or declared in the same version. Round 4 found two blocking defects, so "
+           "the last full review of this code did not come back clean; the fixes below have not been reviewed "
+           "blind. No human statistician has audited it.", "",
            "Every finding that could change an answer is listed, with what happens today. \"Measured size\" comes "
            "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 1,000+ "
            "forecasts and for repeated looks); the tests the earlier versions used are kept in "
            "`benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so "
            "a setup that appears in two tables has two slightly different figures. Descriptions of what a "
            "review did are in words, not figures." % res["runs"], "",
-           "Status: **fixed** (the attack no longer works), **declared limit** (it still works; the README says "
+           "Status: **fixed** (the reproduction the review gave no longer works, and the tests named check "
+           "it; a variation found later is listed as its own entry), **declared limit** (it still works; the README says "
            "so, with its size where there is one), **experimental** (the feature is kept but is outside the "
            "verdict guarantee), **open**.", ""]
     counts = {}

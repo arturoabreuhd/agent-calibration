@@ -2,13 +2,13 @@
 
 This file is written by `tools/docs.py` from `tools/attacks.py` and `benchmarks/results.json`; a test fails if it is edited by hand or if a test named here does not exist.
 
-`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); round 3 (one reviewer, C) looked at the first commit of 0.4.0, and its findings are fixed or declared in the same version. No human statistician has audited it.
+`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and their findings are fixed or declared in the same version. Round 4 found two blocking defects, so the last full review of this code did not come back clean; the fixes below have not been reviewed blind. No human statistician has audited it.
 
 Every finding that could change an answer is listed, with what happens today. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so a setup that appears in two tables has two slightly different figures. Descriptions of what a review did are in words, not figures.
 
-Status: **fixed** (the attack no longer works), **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
+Status: **fixed** (the reproduction the review gave no longer works, and the tests named check it; a variation found later is listed as its own entry), **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
 
-Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
+Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 ## A01 · Calibrated agents were flagged as overconfident
 
@@ -40,7 +40,7 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 - **Attack:** The most common failure printed a Python traceback.
 - **Today (fixed):** A one-line error; nothing is recorded.
 - **Measured size:** not a rate.
-- **Tests:** `test_errors_have_no_traceback`
+- **Tests:** `test_cli_capture_is_all_or_nothing`
 
 ## A05 · The t table fallback was looser than it said
 
@@ -120,7 +120,7 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 - **Attack:** `agent-cal add 1 ...` meant as 1% became certainty; `1,000` and `1_0%` were also accepted, and digits from other scripts were read as numbers.
 - **Today (fixed):** A bare whole number is refused, and so is anything that is not ASCII digits with a point or a percent sign.
 - **Measured size:** not a rate.
-- **Tests:** `test_refused_forms`
+- **Tests:** `test_refused_forms`, `test_no_probability_is_rounded_however_close`
 
 ## A15 · The demo did not regenerate the same bytes; the README test checked two lines
 
@@ -214,7 +214,7 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, B
 - **Attack:** A mistyped resolution was permanent; a log that failed `verify` stranded its open forecasts.
-- **Today (fixed):** `correct` appends a correction with a note; `salvage` writes a new log.
+- **Today (fixed):** `correct` appends a correction with a note; `salvage` writes a new log. (Round 4 found that `salvage` lost intact lines and could refuse an honest log: A48, A49.)
 - **Measured size:** not a rate.
 - **Tests:** `test_correct_keeps_the_first_outcome_and_is_counted`, `test_correct_needs_a_resolution`, `test_salvage_copies_the_readable_part_into_a_new_log`
 
@@ -222,9 +222,9 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, B
 - **Attack:** Running the same `capture` twice doubled n and made flags easier to get.
-- **Today (fixed):** A forecast identical to one still open is refused unless `--again`.
+- **Today (fixed):** A forecast identical to one still open is refused unless `--again`, in a salvaged log too (A50). Only an exact repeat is caught: the same agent, text and probability.
 - **Measured size:** not a rate.
-- **Tests:** `test_retrying_add_or_capture_does_not_duplicate`
+- **Tests:** `test_retrying_add_or_capture_does_not_duplicate`, `test_retry_after_salvage_is_still_refused`
 
 ## A28 · A calibrated row shows some flag more often than each test's rate
 
@@ -246,9 +246,9 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, B
 - **Attack:** 0.9999999 was stored as 1.0, and one miss then gave p = 0.
-- **Today (fixed):** A probability with more decimal places than the log stores is refused.
+- **Today (fixed):** A probability with more decimal places than the log stores is refused. (Round 4 found a tolerance in that check: A47.)
 - **Measured size:** not a rate.
-- **Tests:** `test_probabilities_are_never_rounded`
+- **Tests:** `test_probabilities_are_never_rounded`, `test_no_probability_is_rounded_however_close`
 
 ## A31 · "FORECASTS:" and "My forecast:" lines were ignored without a word
 
@@ -302,17 +302,17 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** `capture` recorded each copy; the copies are fully linked and double n.
-- **Today (fixed):** The same agent, claim and probability twice in one capture stops it with nothing recorded, unless `--again`.
+- **Today (fixed):** The same claim twice in one capture stops it with nothing recorded, unless `--again`. Claims are compared without case, spacing, markup and final punctuation, whatever their probabilities (A53). A reworded restatement is not caught.
 - **Measured size:** not a rate.
-- **Tests:** `test_a_forecast_repeated_inside_one_reply_is_refused`
+- **Tests:** `test_a_forecast_repeated_inside_one_reply_is_refused`, `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
 
 ## A38 · A claim that wrapped onto a second line was cut
 
 - **Found by:** round 3, C
 - **Attack:** `capture` read physical lines, so a hard-wrapped claim lost its end; a Unicode line separator inside a claim cut it too.
-- **Today (fixed):** A recorded line followed by an indented line that is not a new list item stops the capture. Only a newline ends a line; other separators inside a claim are refused. A continuation line that is not indented is still not seen.
+- **Today (declared limit):** A forecast line followed by any indented line that is not itself a FORECAST line stops the capture (A51 widened this). Only a newline ends a line; other separators inside a claim are refused. A continuation line that is not indented is still not seen: the README and the skill say so.
 - **Measured size:** not a rate.
-- **Tests:** `test_wrapped_or_split_claims_are_refused`
+- **Tests:** `test_wrapped_or_split_claims_are_refused`, `test_any_indented_line_after_a_forecast_stops_the_capture`
 
 ## A39 · "Forecasting: 60% | b" was skipped next to a valid line
 
@@ -342,7 +342,7 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** `agent-cal list | true` printed "Exception ignored ... BrokenPipeError" and exited non-zero, though this file listed it as fixed.
-- **Today (fixed):** Output is flushed inside the error handler; the command is silent and exits zero.
+- **Today (fixed):** Output is flushed inside the error handler; the command is silent and keeps its own exit code (A56).
 - **Measured size:** not a rate.
 - **Tests:** `test_closed_pipe_is_quiet`, `test_bad_bytes_on_stdin_and_broken_pipe`
 
@@ -367,7 +367,7 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 - **Found by:** round 3, C
 - **Attack:** The README said linked outcomes break the bound and that the power of `--cluster` was not measured, without a size for either.
 - **Today (declared limit):** Both are measured and printed: in the README, and the cost of `--cluster` in its own banner.
-- **Measured size:** calibrated agent, 10 × 3 linked full: plain 30.2%, with --cluster 0.9%; calibrated agent, 30 × 10 linked half: plain 27.1%, with --cluster 0.0%; calibrated agent, 30 × 10 linked full: plain 56.8%, with --cluster 2.6%; too sure agent, 10 × 3 independent: plain 19.6%, with --cluster 3.1%; too sure agent, 30 × 10 independent: plain 95.1%, with --cluster 8.1%; too sure agent, 100 × 3 independent: plain 94.7%, with --cluster 74.3% (calibrated: any flag; too sure: confidence flag).
+- **Measured size:** calibrated agent, 10 × 3 linked full: plain 30.2%, with --cluster 0.9%; calibrated agent, 30 × 10 linked half: plain 27.1%, with --cluster 0.0%; calibrated agent, 30 × 10 linked full: plain 56.8%, with --cluster 2.6%; too sure agent, 10 × 3 independent: plain 19.6%, with --cluster 3.1%; too sure agent, 30 × 10 independent: plain 95.1%, with --cluster 8.1%; too sure agent, 100 × 3 independent: plain 94.7%, with --cluster 74.3%; calibrated agent, 5 × 10 linked full: plain 100.0%, with --cluster 0.0%; calibrated agent, 4 × 10 linked full: plain 59.0%, with --cluster 0.0% (calibrated: any flag; too sure: confidence flag).
 - **Tests:** `test_known_limits_carry_their_measured_size`, `test_cluster_never_adds_a_flag`
 
 ## A46 · Reports on very large logs are slow
@@ -377,3 +377,99 @@ Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 - **Today (declared limit):** Unchanged; the README says so under Known limits. No timing is quoted because it depends on the machine.
 - **Measured size:** not a rate.
 - **Tests:** none.
+
+## A47 · A probability very close to a stored value was rounded to it
+
+- **Found by:** round 4, D (blocking)
+- **Attack:** The check added for A30 had a tolerance: a number with thirteen nines was stored as certainty and printed back as "said 100%", though this file said such numbers are refused.
+- **Today (fixed):** The check uses exact decimal arithmetic on what was written, with no tolerance, for text and for Python floats (a float is taken as its shortest decimal form).
+- **Measured size:** not a rate.
+- **Tests:** `test_no_probability_is_rounded_however_close`
+
+## A48 · `salvage` dropped every line after the first unreadable one, without a count
+
+- **Found by:** round 4, D (blocking)
+- **Attack:** A junk line in the middle of a log made `salvage` copy only what came before it; intact forecasts and outcomes after it were lost, the command exited zero and the new log verified.
+- **Today (fixed):** `salvage` judges each line on its own, keeps every line that is readable and matches its own hash, prints how many lines of each kind it left out, and warns when any were.
+- **Measured size:** not a rate.
+- **Tests:** `test_salvage_keeps_intact_lines_after_a_bad_one_and_counts_what_it_drops`
+
+## A49 · `salvage` refused a log whose clock had stepped back, and crashed on an odd note
+
+- **Found by:** round 4, D
+- **Attack:** One outcome dated before its forecast blocked the whole salvage, stranding the open forecasts; a re-hashed line with a note that is not text printed a traceback.
+- **Today (fixed):** Such an outcome is kept without its time, and counted; a note that is not text is dropped.
+- **Measured size:** not a rate.
+- **Tests:** `test_salvage_after_the_clock_stepped_back_and_with_odd_notes`
+
+## A50 · Retrying a capture after `salvage` duplicated every forecast
+
+- **Found by:** round 4, D
+- **Attack:** The duplicate guard looked only at forecasts logged live; `salvage` marks all of them as imported.
+- **Today (fixed):** The guard covers every open forecast.
+- **Measured size:** not a rate.
+- **Tests:** `test_retry_after_salvage_is_still_refused`
+
+## A51 · A wrapped claim was still cut when its continuation looked like something else
+
+- **Found by:** round 4, D
+- **Attack:** An indented continuation that began like a list item or a quote, held the word forecast, or was indented with other space characters let the cut claim through.
+- **Today (fixed):** Any indented, non-empty line after a forecast line stops the capture unless it is itself a FORECAST line. Notes under a forecast must not be indented. An unindented continuation is still not seen (A38).
+- **Measured size:** not a rate.
+- **Tests:** `test_any_indented_line_after_a_forecast_stops_the_capture`
+
+## A52 · `capture` trimmed characters from the end of a claim
+
+- **Found by:** round 4, D
+- **Attack:** Trailing underscores, asterisks, backticks and pipes were removed, so a claim ending in a name with underscores, a glob or inline code was stored changed.
+- **Today (fixed):** The claim is stored as written. Only markup that wraps the whole line is removed, and in a table row the claim is its own cell.
+- **Measured size:** not a rate.
+- **Tests:** `test_the_claim_is_stored_as_written`
+
+## A53 · A forecast restated with a full stop or a capital was recorded twice
+
+- **Found by:** round 4, D
+- **Attack:** The guard of A37 compared exact text, so a trivial change, or the same claim at another probability, got through.
+- **Today (fixed):** See A37: claims in one capture are compared without case, spacing, markup and final punctuation.
+- **Measured size:** not a rate.
+- **Tests:** `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
+
+## A54 · Quoted, withdrawn and example lines were recorded as the agent's own
+
+- **Found by:** round 4, D
+- **Attack:** A quoted forecast of another agent, a struck-through forecast and the instruction echoed back were all recorded under the agent's name.
+- **Today (declared limit):** A quoted line, a struck-through line and a claim that is a placeholder stop the capture. Still recorded, and declared: a FORECAST line inside a code block, and a line that denies itself in words ("this is not my FORECAST: ..."). `capture` attributes every FORECAST line it reads to the agent named on the command line.
+- **Measured size:** not a rate.
+- **Tests:** `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
+
+## A55 · Smaller findings of round 4
+
+- **Found by:** round 4, D
+- **Attack:** A sealbook entry with no commitment skipped the check of its claim file; a CSV row cut short was imported as open; a very long run of spaces made `capture` slow; a refused first write left an empty log file.
+- **Today (fixed):** Each is refused or fixed. The ledger of a sealbook is still not verified here: the command says to run `seal verify` first. Import is experimental.
+- **Measured size:** not a rate.
+- **Tests:** `test_long_lines_and_short_rows_are_refused`, `test_no_probability_is_rounded_however_close`
+
+## A56 · `verify | true` exited zero on a broken log
+
+- **Found by:** round 4, D
+- **Attack:** The fix of A42 returned zero on any closed pipe, whatever the command had found.
+- **Today (fixed):** A closed pipe keeps the command's own exit code.
+- **Measured size:** not a rate.
+- **Tests:** `test_a_closed_pipe_keeps_the_exit_code_of_verify`
+
+## A57 · The size given for linked outcomes was not the worst the repository generates
+
+- **Found by:** round 4, D
+- **Attack:** The README quoted one setup; with few batches of rare events, fully linked, the plain report flags a calibrated agent in every log.
+- **Today (declared limit):** The benchmark has that setup and the README quotes the worst measured row.
+- **Measured size:** Worst measured row: 5 batches of 10 forecasts stated at 10%, fully linked: the plain report showed a flag in 100.0% of calibrated logs.
+- **Tests:** `test_known_limits_carry_their_measured_size`
+
+## A58 · The tests enforce "no figure typed by hand" only in part
+
+- **Found by:** round 4, D
+- **Attack:** The scan covers three documents and allows a list of round values; a test reruns only some benchmark rows; the benchmark's parameters are written by hand into sentences.
+- **Today (declared limit):** Unchanged in substance. The README now says exactly what each test checks and what only the long manual command checks; a row of every section of the benchmark is rerun by the test.
+- **Measured size:** not a rate.
+- **Tests:** `test_results_file_matches_a_fresh_run_of_sampled_rows`

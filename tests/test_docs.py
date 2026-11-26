@@ -61,7 +61,8 @@ class TestGenerated(unittest.TestCase):
         for name, fn, rows in false_alarm.SECTIONS:
             self.assertEqual(len(res[name]), len(rows), name)
         for name, fn, idx in (("false_alarm", false_alarm.row_false_alarm, (0, 2, 5, 13)),
-                              ("linked", false_alarm.row_linked, (0,)),
+                              ("linked", false_alarm.row_linked, (0, 6)),
+                              ("looks", false_alarm.row_looks, (0,)),
                               ("cluster", false_alarm.row_cluster, (2, 8)),
                               ("detection", false_alarm.row_detection, (5,)),
                               ("retired", false_alarm.row_retired, (0, 9))):
@@ -147,6 +148,7 @@ class TestDocs(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         head = readme[:order[0]]
         self.assertIn("reviewed blind by AI models", head)
+        self.assertIn("still found two blocking defects", head)
         self.assertIn("(ATTACKS.md)", head)
 
 

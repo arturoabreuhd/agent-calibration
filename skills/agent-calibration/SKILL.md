@@ -77,10 +77,15 @@ echo "FORECAST: 30% | the patch fixes the failing test" | agent-cal capture - --
 ```
 
 Or one at a time: `agent-cal add 30% "the patch fixes the failing test" --agent reviewer --model <model id>`.
-`capture` reads these lines inside lists, headings, quotes, backticks and
-tables. If any line that looks like a forecast cannot be read, it lists the
-line and records **nothing**; fix the reply (or ask the agent for a number)
-and run the same capture again. It refuses anything that is not one number: `>90%`,
+`capture` reads these lines inside lists, headings, backticks and tables, and
+stores each claim as written. It lists the line and records **nothing** when a
+line that looks like a forecast cannot be read, when the same claim appears
+twice in the reply (a summary that restates the forecasts), when a forecast
+line is quoted (`>`) or struck through, or when an indented line follows a
+forecast line (the claim may wrap). Fix the reply (or ask the agent) and run
+the same capture again. Every FORECAST line it reads is recorded under
+`--agent`: remove lines that quote someone else. It cannot see a claim that
+continues on an unindented line, so compare what it printed with the reply. It refuses anything that is not one number: `>90%`,
 `~40%`, `-40%`, ranges, two FORECASTs on one line. Ask the agent for a single
 probability; do not pick one for it. Several subagents can write to one log at the same time.
 
@@ -105,8 +110,11 @@ agent-cal resolve <id> void --note "the task was cancelled before it ran"
   "why"`: the first outcome stays in the log and the report counts
   corrections. Never edit the file.
 - If `verify` fails, `add` and `resolve` refuse to write. Tell the user; keep
-  the broken file; `agent-cal salvage --to new.jsonl` copies its readable
-  forecasts (open ones included) into a new log, marked as imported.
+  the broken file; `agent-cal salvage --to new.jsonl` copies every forecast
+  and outcome whose line is intact into a new log, marked as imported and with
+  **new ids**. Read its output to the user: it says how many lines it left
+  out, and forecasts or outcomes on those lines are gone. Compare
+  `agent-cal list` on the new log with what you expect before going on.
 - If `add` or `capture` says the same forecast is already open, the command
   probably ran twice; do not pass `--again` unless the agent really asked the
   same question again.
@@ -142,7 +150,7 @@ When you read a report to the user, say:
 - A calibrated row shows at least one of the two flags more often than 5%, because it is tested twice:
   up to 10%; 8.4% of calibrated logs in the worst row measured.
 - When a flagged row is mostly linked forecasts, say the flag may be an artefact: on calibrated agents with
-  30 batches of 10 fully linked forecasts, the plain report showed a flag in 56.8% of logs.
+  5 batches of 10 fully linked forecasts, the plain report showed a flag in 100.0% of logs.
 - Read the report at points decided in advance (for example every 30 new resolutions), not after every
   resolution. Measured: looking every resolution up to 50 forecasts, the lean test fired at least once in 13% of calibrated logs and the confidence test in 13%; looking every resolution up to 100 forecasts, the lean test fired at least once in 17% of calibrated logs and the confidence test in 21%; looking every 10 resolutions up to 300 forecasts, the lean test fired at least once in 20% of calibrated logs and the confidence test in 23%.
 - If LEANS YES/NO appears together with TOO SURE, say the lean may come from being too sure: on an agent

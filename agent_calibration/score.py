@@ -198,7 +198,7 @@ def lean_verdict(n: int, test: dict, clustered: bool = False, too_sure: bool = F
     if few:
         return few
     p = test["p_value"]
-    caveat = "; the agent is also TOO SURE, which trips this test without any lean" if too_sure else ""
+    caveat = "; the row is also TOO SURE, which can trip this test without any lean" if too_sure else ""
     if p < ALPHA and test["hits"] < test["expected"]:
         return "LEANS YES: came true less often than said (%s%s)" % (_fmt_p(p), caveat)
     if p < ALPHA and test["hits"] > test["expected"]:

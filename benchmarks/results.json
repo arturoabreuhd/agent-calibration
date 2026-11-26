@@ -453,6 +453,30 @@
    "plain_either": 95.0,
    "size": 3,
    "stated": "5–95%"
+  },
+  {
+   "agent": "calibrated",
+   "batches": 5,
+   "cluster_confidence": 0.0,
+   "cluster_either": 0.0,
+   "link": "full",
+   "logs": 5000,
+   "plain_confidence": 100.0,
+   "plain_either": 100.0,
+   "size": 10,
+   "stated": "10%"
+  },
+  {
+   "agent": "calibrated",
+   "batches": 4,
+   "cluster_confidence": 0.0,
+   "cluster_either": 0.0,
+   "link": "full",
+   "logs": 5000,
+   "plain_confidence": 59.0,
+   "plain_either": 59.0,
+   "size": 10,
+   "stated": "30%"
   }
  ],
  "looks": [

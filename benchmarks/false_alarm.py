@@ -70,6 +70,7 @@ POWER_ROWS = [  # (n, kind, stated label)
 LINKED_ROWS = [  # (batches, size, p, link, what): linked outcomes and the tests that ignore or allow for them
     (10, 3, 0.30, "full", "calibrated"), (30, 10, 0.70, "half", "calibrated"), (30, 10, 0.70, "full", "calibrated"),
     (10, 3, None, "none", "too sure"), (30, 10, None, "none", "too sure"), (100, 3, None, "none", "too sure"),
+    (5, 10, 0.10, "full", "calibrated"), (4, 10, 0.30, "full", "calibrated"),
 ]
 RETIRED_ROWS = [  # (which retired test, setup); the setup reuses the generators above
     ("student_t", (10, 0.05, 0.05)), ("student_t", (10, 0.05, 0.15)), ("student_t", (30, 0.01, 0.10)),

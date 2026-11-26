@@ -33,9 +33,8 @@ _WORD = re.compile(r"\bforecast\b", re.IGNORECASE)
 # a forecast line ("FORECASTS: 30% | x", "My forecast: 30% | x").
 _ATTEMPT = re.compile(r"(?<![A-Za-z])forecast[a-z]*", re.IGNORECASE)  # forecast, forecasts, forecasting...
 _LABEL = re.compile(r"(?<![A-Za-z])forecast[a-z]*[*_`]*\s*[:=]", re.IGNORECASE)  # "Forecast: ..." used as a label
-_STARTS_ITEM = re.compile(r"^\s*([-*+>|#\u2022]|\d+[.)]|`{3})")  # a new list item, quote, table row, heading or fence
+MAX_LINE = 4000  # a candidate line longer than this is refused before it is parsed
 _CAPS = re.compile(r"(?<![A-Za-z])FORECAST(?![A-Za-z])")
-_TRAIL = re.compile(r"[\s|`*_]+$")
 
 
 def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, str]]]:
@@ -45,8 +44,10 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
     with "forecast:" in any case (after list markers or quotes), or holds a
     word that starts with "forecast" in any case together with a digit and
     either a "|" or a ":" or "=" right after the word. Lines end at "\n" only.
-    A recorded line followed by an indented line that is not a new item is
-    refused, since the claim probably wraps.
+    Refused, with the line listed: a quoted line (">"), a struck-through line,
+    a claim that is a "<placeholder>", and a line followed by an indented line
+    that is not itself a FORECAST line (the claim may wrap). The claim is
+    stored as written; only markup that wraps the whole line is removed.
     Returns (forecasts, problems). Each problem is (line number, line, why):
     a candidate that could not be read is never dropped silently."""
     found, problems = [], []
@@ -56,6 +57,16 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
         attempt = (_ATTEMPT.search(line) and re.search(r"[0-9]", line)
                    and ("|" in line or _LABEL.search(line)))
         if not (_CAPS.search(line) or _LOOSE.match(line) or attempt):
+            continue
+        if len(line) > MAX_LINE:
+            problems.append((n, line[:120].strip() + "...", "the line is longer than %d characters" % MAX_LINE))
+            continue
+        if line.lstrip().startswith(">"):
+            problems.append((n, line.strip(), "a quoted line: it may be someone else's forecast. If it is this "
+                                              "agent's, write it without the quote mark; if not, remove it"))
+            continue
+        if "~~" in line:
+            problems.append((n, line.strip(), "a struck-through line; remove it if the forecast was withdrawn"))
             continue
         if line.lower().count("forecast") > 1:
             problems.append((n, line.strip(), "the word forecast appears more than once on this line; put each "
@@ -72,7 +83,20 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
         text_part = m.group("text")
         if line.lstrip().startswith("|"):  # a table row: the claim is this cell only
             text_part = text_part.split("|", 1)[0]
-        claim = _TRAIL.sub("", text_part).strip()
+            claim = text_part.strip()
+        else:
+            claim = text_part.strip()
+            # Markup opened before the word and not closed right after it wraps the whole line
+            # (`FORECAST: 70% | x`): drop its closing half. Nothing else is trimmed from a claim.
+            opener = re.search(r"[*_`]+$", line[:m.start()])
+            mark = opener.group()[::-1] if opener else ""
+            closed = bool(mark) and line[m.start() + len("FORECAST"):].startswith(opener.group())
+            if mark and not closed and claim.endswith(mark) and claim.count(mark) % 2 == 1:
+                claim = claim[:-len(mark)].rstrip()
+        if re.match(r"<[^>]*>", claim):
+            problems.append((n, line.strip(), "the claim is a placeholder (<...>): this looks like the "
+                                              "instruction echoed back, not a forecast"))
+            continue
         try:
             p = parse_probability(m.group("p").strip())
         except LogError as exc:
@@ -82,9 +106,10 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
             problems.append((n, line.strip(), "the claim after | is empty"))
             continue
         nxt = lines[n] if n < len(lines) else ""
-        if nxt[:1] in (" ", "\t") and nxt.strip() and not _STARTS_ITEM.match(nxt) and not _ATTEMPT.search(nxt):
-            problems.append((n, line.strip(), "the claim seems to continue on the next line; keep each "
-                                              "forecast on one line"))
+        if nxt[:1].isspace() and nxt.strip() and not (_CAPS.search(nxt) or _LOOSE.match(nxt)):
+            problems.append((n, line.strip(), "the next line is indented and is not a FORECAST line, so the "
+                                              "claim may continue there; keep each forecast on one line and "
+                                              "put notes on unindented lines"))
             continue
         found.append({"probability": p, "text": claim, "line": n})
     return found, problems
@@ -167,7 +192,10 @@ def import_csv(log: Log, path, dry_run: bool = False) -> dict:
         if len(cells) > len(header):
             raise LogError("%s row %d has %d fields but the header has %d (an unquoted %r in the text?). "
                            "Nothing was imported." % (p, i, len(cells), len(header), delim))
-        r = {h: (cells[j].strip() if j < len(cells) else "") for j, h in enumerate(header)}
+        if len(cells) < len(header):
+            raise LogError("%s row %d has %d fields but the header has %d (a row cut short?). "
+                           "Nothing was imported." % (p, i, len(cells), len(header)))
+        r = {h: cells[j].strip() for j, h in enumerate(header)}
         outcome = r["outcome"].lower()
         if outcome not in ("", "yes", "no", "void"):
             raise LogError("%s row %d: outcome must be yes, no, void or empty, got %r. Nothing was imported."
@@ -236,7 +264,10 @@ def import_seal(log: Log, sealbook, dry_run: bool = False) -> dict:
             continue
         raw = claim_file.read_bytes()
         commitment = s.get("commitment")
-        if isinstance(commitment, str) and hashlib.sha256(raw).hexdigest() != commitment:
+        if not isinstance(commitment, str):
+            raise LogError("seal %s carries no commitment, so its claim file cannot be checked. Nothing was "
+                           "imported." % cid)
+        if hashlib.sha256(raw).hexdigest() != commitment:
             raise LogError("%s does not match its seal commitment (edited after sealing?). Nothing was "
                            "imported." % claim_file)
         try:

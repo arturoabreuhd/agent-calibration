@@ -29,6 +29,7 @@ forecast and carries a note):
 from __future__ import annotations
 
 import contextlib
+import decimal
 import hashlib
 import json
 import os
@@ -105,7 +106,9 @@ def parse_probability(value) -> float:
         raise LogError("probability %r is ambiguous: write a decimal (0.4, 1.0) or a percentage "
                        "with the sign (40%%)" % (value,))
     if isinstance(value, float):
-        p = value
+        if value != value or value in (float("inf"), float("-inf")):
+            raise LogError("probability must be between 0 and 1 (or 0%% and 100%%), got %r" % (value,))
+        exact = decimal.Decimal(repr(value))  # the shortest decimal that is this float
     else:
         s = str(value).strip()
         if re.fullmatch(r"0,[0-9]+", s):
@@ -115,21 +118,22 @@ def parse_probability(value) -> float:
             s = s[:-1].strip()
             if not _PERCENT.match(s):
                 raise LogError("probability %r is not a percentage: use 40%% or 7.5%%" % (value,))
-            p = float(s) / 100.0
+            exact = decimal.Decimal(s).scaleb(-2)
         elif _DECIMAL.match(s):
-            p = float(s)
+            exact = decimal.Decimal(s)
         elif re.fullmatch(r"[0-9]+", s):
             raise LogError("probability %r is ambiguous: write a decimal (0.4, 1.0) or a percentage "
                            "with the sign (40%%)" % (value,))
         else:
             raise LogError("probability %r is not a number: use 0.4 or 40%%" % (value,))
-    if p != p or p < 0 or p > 1:
+    if exact < 0 or exact > 1:
         raise LogError("probability must be between 0 and 1 (or 0%% and 100%%), got %r" % (value,))
-    if abs(p - round(p, PROBABILITY_DECIMALS)) > 1e-12:
+    # Exact decimal arithmetic: a digit beyond what the log stores is refused, however small.
+    if exact != exact.quantize(decimal.Decimal(1).scaleb(-PROBABILITY_DECIMALS), rounding=decimal.ROUND_DOWN):
         raise LogError("probability %r has more than %d decimal places (%d for a percentage); the log "
                        "stores %d and never rounds what an agent said"
                        % (value, PROBABILITY_DECIMALS, PROBABILITY_DECIMALS - 2, PROBABILITY_DECIMALS))
-    return round(p, PROBABILITY_DECIMALS)
+    return float(exact)
 
 
 def parse_name(value, what: str, required: bool) -> Optional[str]:
@@ -158,6 +162,14 @@ def parse_text(text) -> str:
     if len(text) > 2000:
         raise LogError("claim text is %d characters; keep it under 2000" % len(text))
     return text
+
+
+def same_claim_key(text: str) -> str:
+    """Two claims in one reply are the same claim when they differ only in
+    case, spacing, markup or final punctuation."""
+    t = re.sub(r"[*_`]+", "", text).casefold()
+    t = re.sub(r"\s+", " ", t).strip()
+    return t.rstrip(" .!;:,")
 
 
 def entry_hash(entry: dict) -> str:
@@ -303,6 +315,19 @@ class Log:
         """Under the lock: read the log, refuse if it fails verification, let
         ``build`` validate everything and return the new entries (without
         chain fields), then append them all at once."""
+        existed = self.path.exists()
+        try:
+            return self._write_locked(build)
+        except BaseException:
+            if not existed:
+                try:
+                    if self.path.stat().st_size == 0:
+                        self.path.unlink()  # a refused first write leaves no empty log behind
+                except OSError:
+                    pass
+            raise
+
+    def _write_locked(self, build) -> List[dict]:
         with _locked(self.path) as fh:
             fh.seek(0)
             data = fh.read()
@@ -368,18 +393,19 @@ class Log:
         def build(existing, st):
             now = iso(self.clock())
             if not allow_repeat:
-                seen_here = set()
+                seen_here = {}
                 for e in prepared:
-                    k = (e["agent"], e["text"], e["probability"])
+                    k = (e["agent"], same_claim_key(e["text"]))
                     if k in seen_here and e["source"] == "live":
-                        raise LogError("the same forecast appears twice in this batch (%s said %s: %s). Nothing "
-                                       "was recorded. Remove the repeat (a summary that restates the forecasts?), "
-                                       "or pass --again if it was really asked twice."
-                                       % (e["agent"], "%g%%" % (100 * e["probability"]), e["text"][:80]))
-                    seen_here.add(k)
+                        raise LogError("the same claim appears twice in this batch (%s said %s and %s: %s). "
+                                       "Nothing was recorded. Remove the repeat (a summary that restates the "
+                                       "forecasts?), or pass --again if it was really asked twice."
+                                       % (e["agent"], "%g%%" % (100 * seen_here[k]),
+                                          "%g%%" % (100 * e["probability"]), e["text"][:80]))
+                    seen_here[k] = e["probability"]
                 open_keys = {(r["forecast"]["agent"], r["forecast"]["text"], r["forecast"]["probability"]): fid
                              for fid, r in st.items()
-                             if r["resolution"] is None and r["forecast"].get("source", "live") == "live"}
+                             if r["resolution"] is None}
                 for e in prepared:
                     k = (e["agent"], e["text"], e["probability"])
                     if k in open_keys:
@@ -454,30 +480,63 @@ class Log:
             return [{"type": "correct", "id": cid, "outcome": outcome, "at": iso(self.clock()), "note": note}]
         return self._write(build)[0]
 
-    def salvage_pairs(self) -> Tuple[List[Tuple[dict, Optional[dict]]], int]:
-        """Every well-formed forecast in the readable part of this log, with its
-        current outcome, ready for ``write_pairs`` into a new log (as imports:
-        a log that failed verification cannot vouch for when they were written).
-        Lines that do not match their own hash (edited after they were written)
-        are left out; the second value is how many. Deleted lines, and lines
-        edited and re-hashed, cannot be told apart from honest ones."""
-        out, kept, left_out = [], [], 0
-        for e in self.entries():
-            body = {k: v for k, v in e.items() if k not in ("_line", "_raw")}
-            if e["_raw"] == canonical(body) and body.get("entry_hash") == entry_hash(body):
-                kept.append(e)
+    def salvage_pairs(self) -> Tuple[List[Tuple[dict, Optional[dict]]], dict]:
+        """Every forecast that can be rescued from this log, with its current
+        outcome, ready for ``write_pairs`` into a new log (as imports: a log
+        that failed verification cannot vouch for when they were written).
+
+        Each line is judged on its own, so one unreadable line does not hide
+        the lines after it. A line is used only if it is a JSON object, is
+        written canonically and matches its own hash. The second value counts
+        what was left out. Deleted lines, and lines edited and re-hashed,
+        cannot be told apart from honest ones."""
+        if self.path.is_dir():
+            raise LogError("%s is a folder; --log needs a file path" % self.path)
+        if not self.path.exists():
+            raise LogError("no log at %s" % self.path)
+        kept, left = [], {"unreadable": 0, "hash": 0, "malformed": 0, "orphan": 0, "times": 0}
+        for line in self.path.read_bytes().split(b"\n"):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line.decode("utf-8"))
+                if not isinstance(e, dict):
+                    raise ValueError
+            except (UnicodeDecodeError, ValueError, RecursionError):
+                left["unreadable"] += 1
+                continue
+            if line != canonical(e) or e.get("entry_hash") != entry_hash(e):
+                left["hash"] += 1
+            elif not well_formed(e):
+                left["malformed"] += 1
             else:
-                left_out += 1
-        for rec in self._state(kept).values():
+                kept.append(e)
+        st = self._state(kept)
+        used = set()
+        for rec in st.values():
+            used.add(id(rec["forecast"]))
+        left["orphan"] = sum(1 for e in kept if e["type"] != "forecast" and e["id"] not in st)
+        out = []
+        for rec in st.values():
             f, r = rec["forecast"], rec["resolution"]
+            said = f.get("said_at") or f["at"]
             fields = dict(probability=float(f["probability"]), text=f["text"], agent=f["agent"],
                           model=f.get("model"), due=f.get("due"), tags=f.get("tags") or [],
-                          batch=f.get("batch"), source="import", at=f.get("said_at") or f["at"])
+                          batch=f.get("batch"), source="import", at=said)
             res = None
             if r is not None:
-                res = {"outcome": r["outcome"], "note": r.get("note"), "at": r.get("resolved_at") or r["at"]}
+                when = r.get("resolved_at") or r.get("at")
+                try:
+                    early = parse_iso(when) < parse_iso(said)
+                except LogError:
+                    early = True
+                if early:  # the clock stepped back between the two writes: keep the outcome, drop its time
+                    when = None
+                    left["times"] += 1
+                note = r.get("note")
+                res = {"outcome": r["outcome"], "note": note if isinstance(note, str) else None, "at": when}
             out.append((fields, res))
-        return out, left_out
+        return out, left
 
     def _resolution(self, r: dict, said_at: Optional[str]) -> dict:
         res = {"outcome": self._outcome(r["outcome"]), "note": (r.get("note") or "").strip() or None}

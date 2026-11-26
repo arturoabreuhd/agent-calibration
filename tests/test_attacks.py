@@ -257,7 +257,7 @@ class TestRound3(TmpCase):
         got, problems = parse_forecast_lines("FORECAST: 70% | all tests pass on the first run after\n"
                                              "  the patch is applied and the linter is clean\n")
         self.assertEqual(got, [])
-        self.assertIn("continue on the next line", problems[0][2])
+        self.assertIn("claim may continue there", problems[0][2])
         got, problems = parse_forecast_lines("- FORECAST: 70% | a\n  - FORECAST: 20% | b\n\n  1. next\n")
         self.assertEqual((len(got), problems), (2, []))
         for sep in ("\u2028", "\x0b", "\x1c", "\x85"):
@@ -286,7 +286,8 @@ class TestRound3(TmpCase):
         new = self.dir / "new.jsonl"
         rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
         self.assertEqual(rc, 0)
-        self.assertIn("1 line(s) did not match their own hash", out)
+        self.assertIn("1 line(s) that do not match their own hash", out)
+        self.assertIn("WARNING: lines were left out", out)
         st = {r["forecast"]["text"]: r["resolution"] for r in Log(new).state().values()}
         self.assertIsNone(st["release ships friday"])  # the edited outcome is not carried over
         self.assertEqual(st["untouched"]["outcome"], "no")
@@ -342,6 +343,188 @@ class TestRound3(TmpCase):
             encoding="utf-8")
         with self.assertRaises(LogError):
             import_seal(self.log, book)
+
+
+class TestRound4(TmpCase):
+    """Findings of the fourth blind review (ATTACKS.md A47 on)."""
+
+    def test_no_probability_is_rounded_however_close(self):
+        """A47: 0.9999999999999 was stored as 100%; the check had a tolerance."""
+        for bad in ("0.9999999999999", "0.00000000001%", "0.0000000000001", "99.99999999999%", "0.1234567",
+                    0.9999999999999, 1e-13, 0.1 + 0.2, "0.30000000000000004"):
+            with self.assertRaises(LogError, msg=repr(bad)):
+                parse_probability(bad)
+        for good, want in (("0.999999", 0.999999), ("99.9999%", 0.999999), ("0.000001", 0.000001), (0.3, 0.3),
+                           ("100%", 1.0), ("0%", 0.0), ("1.000000", 1.0), ("40.0000%", 0.4), ("0,4", 0.4)):
+            self.assertEqual(parse_probability(good), want)
+        rc, out, err = run_cli("--log", str(self.path), "add", "0.9999999999999", "deploy succeeds", "--agent", "a")
+        self.assertEqual(rc, 1)
+        self.assertFalse(self.path.exists())  # and a refused first write leaves no empty log
+        c = self.dir / "c.csv"
+        c.write_text("agent,probability,text,outcome,said_at\na,0.9999999999999,x,no,2026-01-01T00:00:00Z\n")
+        rc, out, err = run_cli("--log", str(self.path), "import", "--csv", str(c))
+        self.assertEqual(rc, 1)
+        got, problems = parse_forecast_lines("FORECAST: 0.00000000001% | the cache is ever wrong")
+        self.assertEqual((got, len(problems)), ([], 1))
+        rng = random.Random(47)
+        for _ in range(3000):  # whatever is accepted is stored exactly as written
+            digits = rng.randint(1, 16)
+            text = "0." + "".join(rng.choice("0123456789") for _ in range(digits))
+            try:
+                p = parse_probability(text)
+            except LogError:
+                self.assertGreater(len(text.rstrip("0")) - 2, 6, text)
+                continue
+            self.assertEqual(p, float(text))
+            self.assertLessEqual(len(text.rstrip("0")) - 2, 6, text)
+
+    def test_salvage_keeps_intact_lines_after_a_bad_one_and_counts_what_it_drops(self):
+        """A48: a junk line in the middle made salvage drop every line after it, with no count."""
+        ids = [self.log.add("30%", "claim %d" % i, agent="a")["id"] for i in range(6)]
+        for i in ids:
+            self.log.resolve(i, "no")
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        for at in (2, 9):
+            lines.insert(at, '{"torn')
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        new = self.dir / "new.jsonl"
+        rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        self.assertEqual(rc, 0)
+        st = Log(new).state()
+        self.assertEqual(len(st), 6)
+        self.assertEqual([r["resolution"]["outcome"] for r in st.values()], ["no"] * 6)
+        self.assertIn("copied 6 forecast(s) (0 still open)", out)
+        self.assertIn("2 line(s) that are not readable JSON", out)
+        self.assertIn("WARNING: lines were left out", out)
+        self.assertEqual(Log(new).verify(), [])
+
+    def test_salvage_after_the_clock_stepped_back_and_with_odd_notes(self):
+        """A49: one resolution dated before its forecast blocked the whole salvage; a note that is not
+        text made it print a traceback."""
+        from datetime import datetime, timedelta, timezone
+        t = [datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)]
+        log = Log(self.path, clock=lambda: t[0])
+        f = log.add("30%", "a", agent="x")
+        g = log.add("30%", "b", agent="x")
+        t[0] -= timedelta(hours=5)
+        log.resolve(f["id"], "yes")
+        log.resolve(g["id"], "no")
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        e = json.loads(lines[-1])
+        e["note"] = 5
+        e["entry_hash"] = entry_hash(e)
+        lines[-1] = canonical(e).decode("utf-8")
+        self.path.write_text("\n".join(lines) + "\n" + '{"torn', encoding="utf-8")
+        new = self.dir / "new.jsonl"
+        rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("2 outcome(s) were kept without their time", out)
+        self.assertEqual(sorted(r["resolution"]["outcome"] for r in Log(new).state().values()), ["no", "yes"])
+
+    def test_retry_after_salvage_is_still_refused(self):
+        """A50: the duplicate guard looked only at live forecasts; salvage marks everything imported."""
+        reply = self.dir / "r.txt"
+        reply.write_text("FORECAST: 30% | ok\nFORECAST: 40% | second\n", encoding="utf-8")
+        run_cli("--log", str(self.path), "capture", str(reply), "--agent", "b")
+        with open(self.path, "ab") as fh:
+            fh.write(b'{"torn')
+        new = self.dir / "new.jsonl"
+        run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        rc, out, err = run_cli("--log", str(new), "capture", str(reply), "--agent", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("already has this forecast open", err)
+        self.assertEqual(len(Log(new).state()), 2)
+
+    def test_any_indented_line_after_a_forecast_stops_the_capture(self):
+        """A51: a continuation that looked like a list item or a quote, held the word forecast, or was
+        indented with other spaces, let the cut claim through."""
+        for cont in ("  30. and no rollback is needed", "  > 200 ms after the deploy",
+                     "  forecast dashboard stays stale", "  - 5 per run", "\u00a0\u00a0and more", "\tand more",
+                     "    * item"):
+            got, problems = parse_forecast_lines("FORECAST: 40% | the release ships before June\n" + cont + "\n")
+            self.assertEqual(got, [], cont)
+            self.assertEqual(len(problems), 1, cont)
+        got, problems = parse_forecast_lines("- FORECAST: 40% | a\n  - FORECAST: 30% | b\n  - forecast: 20% | c\n"
+                                             "\nnotes are fine here\n")
+        self.assertEqual(([g["probability"] for g in got], problems), ([0.4, 0.3, 0.2], []))
+
+    def test_the_claim_is_stored_as_written(self):
+        """A52: trailing _ * ` and | were stripped from every claim."""
+        cases = {"FORECAST: 30% | no change is needed in __init__": "no change is needed in __init__",
+                 "FORECAST: 60% | CI passes for tests/*": "CI passes for tests/*",
+                 "FORECAST: 50% | the fix is in `parse_args`": "the fix is in `parse_args`",
+                 "- FORECAST: 50% | a or b |": "a or b |",
+                 "`FORECAST: 70% | wrapped in backticks`": "wrapped in backticks",
+                 "**FORECAST: 70% | wrapped in bold**": "wrapped in bold",
+                 "- **FORECAST**: 15% | uses **kwargs": "uses **kwargs",
+                 "`FORECAST: 70% | runs `make test``": "runs `make test`",
+                 "| FORECAST: 42% | a table cell | reviewer |": "a table cell"}
+        for line, want in cases.items():
+            got, problems = parse_forecast_lines(line)
+            self.assertEqual(problems, [], line)
+            self.assertEqual(got[0]["text"], want, line)
+
+    def test_restated_quoted_and_withdrawn_lines_stop_the_capture(self):
+        """A53, A54: a forecast restated with a full stop or a capital, or at another probability, was
+        recorded twice; quoted, struck-through and placeholder lines were recorded as the agent's own."""
+        for second in ("- **FORECAST: 30% | the patch fixes test_parse.**", "FORECAST: 30% | The patch  fixes test_parse",
+                       "FORECAST: 60% | the patch fixes test_parse"):
+            reply = self.dir / "r.md"
+            reply.write_text("FORECAST: 30% | the patch fixes test_parse\n\n## Summary\n" + second + "\n",
+                             encoding="utf-8")
+            rc, out, err = run_cli("--log", str(self.path), "capture", str(reply), "--agent", "s")
+            self.assertEqual(rc, 1, second)
+            self.assertIn("same claim appears twice", err)
+            self.assertFalse(self.path.exists(), second)
+        for bad in ("> FORECAST: 90% | tests pass (the other agent said this)", "~~FORECAST: 85% | tests pass~~ withdrawn",
+                    "You asked for lines like `FORECAST: 30% | <claim>`.",
+                    "FORECAST: <probability, e.g. 30%> | <claim a stranger could check>"):
+            got, problems = parse_forecast_lines(bad + "\nFORECAST: 20% | tests pass\n")
+            self.assertEqual([g["probability"] for g in got], [0.2], bad)
+            self.assertEqual(len(problems), 1, bad)
+
+    def test_long_lines_and_short_rows_are_refused(self):
+        """A55: a very long run of spaces made capture slow; a CSV row cut short was imported as open;
+        a sealbook entry with no commitment skipped the check of its claim file."""
+        import time
+        t0 = time.time()
+        got, problems = parse_forecast_lines("FORECAST:" + " " * 200000 + "30% | x")
+        self.assertEqual((got, len(problems)), ([], 1))
+        self.assertLess(time.time() - t0, 2.0)
+        c = self.dir / "c.csv"
+        c.write_text("agent,probability,text,outcome,said_at\na,0.3,x\n", encoding="utf-8")
+        rc, out, err = run_cli("--log", str(self.path), "import", "--csv", str(c))
+        self.assertEqual(rc, 1)
+        self.assertIn("cut short", err)
+        import hashlib
+        from agent_calibration.importers import import_seal
+        book = self.dir / "book"
+        (book / "claims").mkdir(parents=True)
+        raw = json.dumps({"kind": "prediction", "probability": 0.99, "text": "t", "author": "s"}).encode()
+        cid = hashlib.sha256(raw).hexdigest()[:12]
+        (book / "claims" / (cid + ".json")).write_bytes(raw)
+        for seal in ({"type": "seal", "id": cid, "at": "2026-01-01T00:00:00Z"},
+                     {"type": "seal", "id": cid, "at": "2026-01-01T00:00:00Z", "commitment": None}):
+            (book / "ledger.jsonl").write_text(
+                json.dumps(seal) + "\n" + json.dumps({"type": "resolve", "id": cid, "outcome": "yes",
+                                                      "at": "2026-01-02T00:00:00Z"}) + "\n", encoding="utf-8")
+            with self.assertRaises(LogError) as cm:
+                import_seal(self.log, book)
+            self.assertIn("no commitment", str(cm.exception))
+
+    def test_a_closed_pipe_keeps_the_exit_code_of_verify(self):
+        """A56: 'verify | true' exited zero on a log that fails verification."""
+        import os
+        import subprocess
+        self.log.add("30%", "a", agent="x")
+        with open(self.path, "ab") as fh:
+            fh.write(b'{"torn\n')
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        r = subprocess.run("set -o pipefail; %s -m agent_calibration --log '%s' verify | true"
+                           % (sys.executable, self.path), shell=True, executable="/bin/bash", env=env,
+                           capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, b"")
 
 
 if __name__ == "__main__":
