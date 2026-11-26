@@ -29,22 +29,32 @@ _PARSE = re.compile(r"\bFORECAST\b[*_`]*\s*(?:[:=]|\s[-\u2013\u2014]\s)?[\s*_`]*
                     r"(?P<p>[0-9][0-9.,]*\s*%?|\.[0-9]+\s*%?)\s*\|\s*(?P<text>.+)$", re.IGNORECASE)
 _HEDGED = re.compile(r"\bFORECAST\b[^|0-9]*[<>\u2264\u2265~\u2248\u00b1+\-\u2212]\s*[0-9.]", re.IGNORECASE)
 _WORD = re.compile(r"\bforecast\b", re.IGNORECASE)
+# Any spelling of the word next to a digit and a "|" looks like an attempt at
+# a forecast line ("FORECASTS: 30% | x", "My forecast: 30% | x").
+_ATTEMPT = re.compile(r"(?<![A-Za-z])forecasts?(?![A-Za-z])", re.IGNORECASE)
+_LABEL = re.compile(r"(?<![A-Za-z])forecasts?[*_`]*\s*[:=]", re.IGNORECASE)  # "Forecast: ..." used as a label
+_CAPS = re.compile(r"(?<![A-Za-z])FORECAST(?![A-Za-z])")
 _TRAIL = re.compile(r"[\s|`*_]+$")
 
 
 def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, str]]]:
     """Find ``FORECAST: <probability> | <claim>`` lines in a block of text.
 
-    A line is a candidate if it contains the word FORECAST in capitals, or
-    starts with "forecast:" in any case (after list markers or quotes).
+    A line is a candidate if it contains the word FORECAST in capitals, starts
+    with "forecast:" in any case (after list markers or quotes), or holds the
+    word forecast(s) in any case together with a digit and either a "|" or a
+    ":" or "=" right after the word.
     Returns (forecasts, problems). Each problem is (line number, line, why):
     a candidate that could not be read is never dropped silently."""
     found, problems = [], []
     for n, line in enumerate(text.splitlines(), 1):
-        if not (re.search(r"\bFORECAST\b", line) or _LOOSE.match(line)):
+        attempt = (_ATTEMPT.search(line) and re.search(r"[0-9]", line)
+                   and ("|" in line or _LABEL.search(line)))
+        if not (_CAPS.search(line) or _LOOSE.match(line) or attempt):
             continue
-        if len(_WORD.findall(line)) > 1:
-            problems.append((n, line.strip(), "more than one FORECAST on one line; put each on its own line"))
+        if line.lower().count("forecast") > 1:
+            problems.append((n, line.strip(), "the word forecast appears more than once on this line; put each "
+                                              "forecast on its own line and keep the word out of the claim"))
             continue
         m = _PARSE.search(line)
         if not m:

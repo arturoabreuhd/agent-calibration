@@ -44,11 +44,12 @@ except ImportError:  # pragma: no cover - Windows
     import msvcrt
 
 LOG_FORMAT = 1
+PROBABILITY_DECIMALS = 6  # a probability with more decimal places is refused, never rounded
 GENESIS = "0" * 64
 OUTCOMES = ("yes", "no", "void")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._:/@+-]{0,79}$")
-_DECIMAL = re.compile(r"^(\d+\.\d+|\.\d+)$")
-_PERCENT = re.compile(r"^(\d+(\.\d+)?|\.\d+)$")
+_DECIMAL = re.compile(r"^([0-9]+\.[0-9]+|\.[0-9]+)$")  # ASCII digits only
+_PERCENT = re.compile(r"^([0-9]+(\.[0-9]+)?|\.[0-9]+)$")
 _HEX12 = re.compile(r"^[0-9a-f]{12}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -106,7 +107,7 @@ def parse_probability(value) -> float:
         p = value
     else:
         s = str(value).strip()
-        if re.fullmatch(r"0,\d+", s):
+        if re.fullmatch(r"0,[0-9]+", s):
             s = s.replace(",", ".")  # 0,4 written the European way
         pct = s.endswith("%")
         if pct:
@@ -116,14 +117,18 @@ def parse_probability(value) -> float:
             p = float(s) / 100.0
         elif _DECIMAL.match(s):
             p = float(s)
-        elif re.fullmatch(r"\d+", s):
+        elif re.fullmatch(r"[0-9]+", s):
             raise LogError("probability %r is ambiguous: write a decimal (0.4, 1.0) or a percentage "
                            "with the sign (40%%)" % (value,))
         else:
             raise LogError("probability %r is not a number: use 0.4 or 40%%" % (value,))
     if p != p or p < 0 or p > 1:
         raise LogError("probability must be between 0 and 1 (or 0%% and 100%%), got %r" % (value,))
-    return round(p, 6)
+    if abs(p - round(p, PROBABILITY_DECIMALS)) > 1e-12:
+        raise LogError("probability %r has more than %d decimal places (%d for a percentage); the log "
+                       "stores %d and never rounds what an agent said"
+                       % (value, PROBABILITY_DECIMALS, PROBABILITY_DECIMALS - 2, PROBABILITY_DECIMALS))
+    return round(p, PROBABILITY_DECIMALS)
 
 
 def parse_name(value, what: str, required: bool) -> Optional[str]:
@@ -525,6 +530,8 @@ class Log:
                                 % (where, body.get("seq"), i))
             if body.get("prev") != prev:
                 problems.append("%s does not chain to the line before it" % where)
+            if body.get("fmt") != LOG_FORMAT or isinstance(body.get("fmt"), bool):
+                problems.append("%s has format %r; this version reads format %d" % (where, body.get("fmt"), LOG_FORMAT))
             h = body.get("entry_hash")
             if not (isinstance(h, str) and _HEX64.match(h)) or h != entry_hash(body):
                 problems.append("%s was changed after it was written (hash mismatch)" % where)

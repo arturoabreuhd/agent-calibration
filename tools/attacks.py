@@ -1,0 +1,281 @@
+"""The attacks found by the blind reviews, and how ATTACKS.md is written from them.
+
+Each entry: who found it, what the attack was, what happens today, its
+measured size (a function of the benchmark results, or None when the attack is
+a behaviour and not a rate), the status and the tests that cover it.
+``tools/docs.py --write`` renders ATTACKS.md; tests/test_docs.py checks that
+the file matches and that every test named here exists.
+
+Reviews: round 1 on version 0.1.0 and round 2 on 0.2.0, two AI reviewers each
+(called A and B here), and round 3 on 0.4.0 (one reviewer, C). Each reviewer
+saw only a clone of the repository, with no context from the author.
+"""
+
+
+def p1(x):
+    return "%.1f%%" % x
+
+
+def p0(x):
+    return "%.0f%%" % x
+
+
+def retired(rows):
+    return "; ".join("%s: retired test %s, current test %s" % (r["setup"], p1(r["retired"]), p1(r["current"]))
+                     for r in rows)
+
+
+FIXED, DECLARED, EXPERIMENTAL, OPEN = "fixed", "declared limit", "experimental", "open"
+
+ATTACKS = [
+    # ---- round 1 (0.1.0) ---------------------------------------------------
+    dict(id="A01", found="round 1, A and B (blocking)",
+         title="Calibrated agents were flagged as overconfident",
+         attack="The verdict was a Student t test with the variance estimated from the sample. For "
+                "probabilities far from 50% that variance collapses: \"5%, ten times, nothing happened\" printed "
+                "OVERCONFIDENT, and \"90%, twenty times, nothing happened\" got no verdict.",
+         today="The verdict is the exact Poisson-binomial test implied by the stated probabilities. The first "
+               "case gets no flag and the second is flagged.",
+         size=lambda res, f: "Share of calibrated logs flagged. " + retired(f["retired"]["student_t"]) + ".",
+         status=FIXED,
+         tests=["test_false_alarm_rate_is_at_most_5_percent", "test_identical_gaps_still_get_a_verdict",
+                "test_rare_events_with_no_hits_are_not_flagged"]),
+    dict(id="A02", found="round 1, A and B (blocking)",
+         title="Parallel writers broke the hash chain for good",
+         attack="Two processes appending at once wrote the same sequence number; `verify` then failed forever.",
+         today="Each write takes an exclusive file lock around read, check and append.",
+         size=None, status=FIXED, tests=["test_parallel_processes_keep_the_chain"]),
+    dict(id="A03", found="round 1, A (blocking) and B",
+         title="The \"overconfident\" verdict could not see an agent that is too extreme, and flipped with wording",
+         attack="An agent saying 90% or 10% on coin flips got \"no clear bias\"; \"tests pass: 90%\" and "
+                "\"tests fail: 10%\" got opposite labels.",
+         today="Two verdicts. Lean is named for what it is and declared to depend on wording. Confidence folds "
+               "each forecast to the favoured side and does not depend on wording.",
+         size=lambda res, f: "TOO SURE fired on the too-extreme agent in %s of logs of 30 forecasts and %s of "
+                             "logs of 100." % (p0(f["extreme"][30]["confidence"]), p0(f["extreme"][100]["confidence"])),
+         status=FIXED,
+         tests=["test_coin_flips_called_at_90_or_10_are_too_sure", "test_too_extreme_has_no_lean_but_is_too_sure",
+                "test_confidence_does_not_depend_on_wording", "test_rewording_never_changes_the_confidence_cell"]),
+    dict(id="A04", found="round 1, A", title="`capture` crashed when a reply had no FORECAST line",
+         attack="The most common failure printed a Python traceback.",
+         today="A one-line error; nothing is recorded.", size=None, status=FIXED,
+         tests=["test_errors_have_no_traceback"]),
+    dict(id="A05", found="round 1, A and B", title="The t table fallback was looser than it said",
+         attack="For degrees of freedom not in the table the code used a smaller critical value and called it stricter.",
+         today="There is no t test and no table in the package.", size=None, status=FIXED,
+         tests=["test_no_student_t_left_in_the_package"]),
+    dict(id="A06", found="round 1, A and B; round 2, A and B",
+         title="`verify` says OK after lines are cut from the end, or after an edit with the hashes recomputed",
+         attack="Dropping the last resolution and resolving again, or rewriting any line and re-chaining the "
+                "lines after it with a short script, passes `verify`.",
+         today="Unchanged, and stated in the README: the chain has no key. `agent-cal head` prints SEQ:HASH to "
+               "save outside the log; `verify --head` then fails on both attacks.",
+         size=None, status=DECLARED,
+         tests=["test_tail_cut_needs_a_saved_head", "test_rechained_edit_passes_verify_and_fails_a_saved_head"]),
+    dict(id="A07", found="round 1, A and B", title="Importing the same file twice doubled the sample",
+         attack="`import --csv` twice gave twice the forecasts with no warning; a `said_at` in the future was accepted.",
+         today="A row already in the log is left alone and counted in the summary; future times are refused. "
+               "Import is experimental.",
+         size=None, status=EXPERIMENTAL, tests=["test_import_twice_adds_nothing", "test_future_said_at_refused"]),
+    dict(id="A08", found="round 1, A", title="`import --seal` could stop half way, and imported hidden seals",
+         attack="A seal entry without a time left a partial import and a traceback; a hidden seal with a claim "
+                "file was imported; a tag given as one string became one tag per letter.",
+         today="Every record is validated before anything is written; visibility is checked; each claim file "
+               "is checked against its seal commitment. Import is experimental.",
+         size=None, status=EXPERIMENTAL,
+         tests=["test_bad_sealbook_imports_nothing", "test_seal_hidden_with_claim_file_and_string_tags",
+                "test_seal_claim_not_matching_its_commitment_is_refused", "test_sample_sealbook_written_by_seal"]),
+    dict(id="A09", found="round 1, A and B; round 2, B", title="Tracebacks on bad input",
+         attack="A CSV row with an extra field, a missing folder for `--out`, an unreadable log, hand-edited "
+                "log lines, bad bytes on standard input and a closed pipe all printed tracebacks.",
+         today="Each prints a one-line error.", size=None, status=FIXED,
+         tests=["test_extra_field_is_a_clear_error", "test_file_system_errors_are_clear",
+                "test_malformed_lines_give_errors_not_tracebacks", "test_bad_due_date_edited_by_hand",
+                "test_bad_bytes_on_stdin_and_broken_pipe"]),
+    dict(id="A10", found="round 1, A; round 2, A and B", title="The README points at repositories nobody can see",
+         attack="The clone URL, the plugin marketplace path and the sibling tool `seal` were not public.",
+         today="Still true until this repository is published; the README says so under Known limits. "
+               "`examples/seal-sample/` holds a sealbook written by `seal`, so the import can be checked here.",
+         size=None, status=OPEN, tests=["test_sample_sealbook_written_by_seal"]),
+    dict(id="A11", found="round 1, B", title="`--cluster` silently changed what the bias column meant",
+         attack="With clusters, bias became a mean of cluster means and could change sign against the columns next to it.",
+         today="Bias and every other column are per forecast with or without `--cluster`.",
+         size=None, status=FIXED, tests=["test_cluster_keeps_bias_per_forecast"]),
+    dict(id="A12", found="round 1, B", title="`capture` skipped forecasts written as list items, headings or table cells",
+         attack="Seven of eight FORECAST lines in ordinary model formatting were dropped with exit code 0.",
+         today="Those shapes are read. Any line that looks like an attempt and cannot be read stops the "
+               "capture with the line listed, and nothing is recorded.",
+         size=None, status=FIXED, tests=["test_formats", "test_unreadable_forecast_lines_are_reported"]),
+    dict(id="A13", found="round 1, A and B", title="`capture` wrote some lines and then failed",
+         attack="A bad line late in a reply left the earlier lines recorded; a retry duplicated them.",
+         today="Every line is validated first; all are written under one lock or none are.",
+         size=None, status=FIXED, tests=["test_cli_capture_is_all_or_nothing", "test_add_many_is_all_or_nothing"]),
+    dict(id="A14", found="round 1, A and B", title="A bare `1` was recorded as 100%",
+         attack="`agent-cal add 1 ...` meant as 1% became certainty; `1,000` and `1_0%` were also accepted, and "
+                "digits from other scripts were read as numbers.",
+         today="A bare whole number is refused, and so is anything that is not ASCII digits with a point or a "
+               "percent sign.",
+         size=None, status=FIXED, tests=["test_refused_forms"]),
+    dict(id="A15", found="round 1, A and B", title="The demo did not regenerate the same bytes; the README test checked two lines",
+         attack="Running the example rewrote the tracked file with new ids, and only two README rows were compared.",
+         today="Ids are seeded; the whole demo report in the README is pasted by a script and compared by a test.",
+         size=None, status=FIXED,
+         tests=["test_demo_regenerates_byte_for_byte", "test_generated_blocks_match_the_scripts"]),
+    dict(id="A16", found="round 1, A and B", title="An honest log failed `verify` when the clock stepped back",
+         attack="A time correction between two writes made every later `verify` fail.",
+         today="`verify` does not compare times between lines.", size=None, status=FIXED,
+         tests=["test_clock_stepping_back_does_not_break_verify"]),
+    # ---- round 2 (0.2.0) ---------------------------------------------------
+    dict(id="A17", found="round 2, B (blocking) and A",
+         title="`--cluster` flagged calibrated agents too often, and gave verdicts from two batches",
+         attack="The clustered test was a normal approximation over a handful of batches, in the case it exists for.",
+         today="The clustered p-value is the larger of two exact ones (independent, and every batch decided "
+               "by one draw); no verdict under 10 batches. It can only remove flags. It is marked experimental, "
+               "because between those two cases the bound is not proven.",
+         size=lambda res, f: "Share of calibrated, fully linked logs flagged. " + retired(f["retired"]["cluster_normal"])
+                             + ". Worst current row with a verdict: fully linked %s, half linked %s."
+                             % (p1(max(max(r["lean_flagged"], r["confidence_flagged"]) for r in res["cluster"] if r["link"] == "full")),
+                                p1(max(max(r["lean_flagged"], r["confidence_flagged"]) for r in res["cluster"] if r["link"] == "half"))),
+         status=EXPERIMENTAL,
+         tests=["test_clustered_false_alarms_in_the_reviewers_setups", "test_cluster_verdict_needs_ten_clusters",
+                "test_cluster_never_adds_a_flag"]),
+    dict(id="A18", found="round 2, A and B", title="Above 2,000 forecasts the \"exact\" test was a normal approximation",
+         attack="Rows above that size switched method without saying so and went over the stated rate for rare events.",
+         today="The exact distribution is used at every size.",
+         size=lambda res, f: "Share of calibrated logs flagged. " + retired(f["retired"]["normal_large_n"]) + ".",
+         status=FIXED, tests=["test_large_logs_stay_exact", "test_trimmed_distribution_matches_the_full_one"]),
+    dict(id="A19", found="round 2, A", title="The confidence test is weak against textbook overconfidence",
+         attack="The README showed the test's best case. Against a log-odds slope below 1 with probabilities "
+                "spread out, it misses most too-sure agents in small logs.",
+         today="Unchanged test. The report no longer prints anything that reads as \"calibrated\": no flag is "
+               "\"no flag at this sample size\", and the measured power is printed under the first table.",
+         size=lambda res, f: "Against the textbook too-sure agent (slope 0.5), TOO SURE fired in %s of logs of 30 "
+                             "forecasts, %s of 100 and %s of 300; against slope 0.7, in %s, %s and %s."
+                             % tuple([p0(f["text"][n]["confidence"]) for n in (30, 100, 300)]
+                                     + [p0(f["mild"][n]["confidence"]) for n in (30, 100, 300)]),
+         status=DECLARED, tests=["test_report_states_power_and_never_says_calibrated"]),
+    dict(id="A20", found="round 2, A and B", title="`import` dropped repeated rows and never recorded later outcomes",
+         attack="Two identical rows in one file imported as one; re-importing a file with outcomes filled in "
+                "changed nothing; both were reported as \"already imported\".",
+         today="Identical rows are all kept; a row matching an open imported forecast records its outcome; the "
+               "summary says which was which. Import is experimental.",
+         size=None, status=EXPERIMENTAL,
+         tests=["test_identical_rows_in_one_file_are_all_kept", "test_reimport_with_outcomes_resolves_open_forecasts",
+                "test_quoted_newline_and_future_resolution_are_refused", "test_repeated_column_refused",
+                "test_semicolons_in_text_do_not_fool_the_delimiter"]),
+    dict(id="A21", found="round 2, A and B", title="`capture` turned \">90%\" into 90%",
+         attack="`>90%`, `<10%`, `~40%` and `-40%` were recorded as point probabilities; two forecasts on one "
+                "line became one.",
+         today="All are refused with the line listed. A seeded fuzz test checks that whatever is recorded is "
+               "exactly the single number written between the word and the first `|`.",
+         size=None, status=FIXED,
+         tests=["test_hedged_or_double_forecasts_are_refused", "test_capture_records_only_what_the_line_states"]),
+    dict(id="A22", found="round 2, A and B", title="One torn line made the whole log unreadable",
+         attack="A partial last line (full disk, crash) made every command exit with a parse error.",
+         today="`report`, `list` and `head` read up to the first unreadable line and say so; `verify` lists "
+               "the problem; writes stay refused; `salvage` copies the readable forecasts to a new log.",
+         size=None, status=FIXED,
+         tests=["test_torn_line_keeps_the_readable_prefix", "test_salvage_copies_the_readable_part_into_a_new_log",
+                "test_writes_refused_on_a_broken_log"]),
+    dict(id="A23", found="round 2, A and B", title="Every report printed a literal `%%`",
+         attack="One line of \"How to read this\" was never formatted, and the README test did not look at that section.",
+         today="Fixed; the README holds the whole report, pasted by a script.",
+         size=None, status=FIXED, tests=["test_report_has_no_doubled_percent_sign"]),
+    dict(id="A24", found="round 2, B", title="Reading the report after every resolution is not covered by the bound",
+         attack="A calibrated agent checked again and again is flagged at some point far more often than once in twenty.",
+         today="Unchanged, declared in the README and in the skill, which asks for fixed points to look.",
+         size=lambda res, f: "; ".join(
+             "up to %d forecasts, looking every %s: lean %s, confidence %s"
+             % (r["upto"], "resolution" if r["every"] == 1 else "%d resolutions" % r["every"], p0(r["lean"]), p0(r["confidence"]))
+             for r in res["looks"]) + " (share of calibrated logs flagged at least once).",
+         status=DECLARED, tests=["test_known_limits_carry_their_measured_size"]),
+    dict(id="A25", found="round 2, B", title="The lean test fires on agents that do not lean",
+         attack="A too-extreme agent with no lean is flagged LEANS YES or LEANS NO; the direction is then arbitrary.",
+         today="When the same row is TOO SURE, the lean label says that this trips the test without any lean.",
+         size=lambda res, f: "On the too-extreme agent the lean test fired in %s of logs of 30 forecasts and %s of "
+                             "logs of 100." % (p0(f["extreme"][30]["lean"]), p0(f["extreme"][100]["lean"])),
+         status=DECLARED, tests=["test_lean_flag_next_to_too_sure_carries_a_caveat"]),
+    dict(id="A26", found="round 2, B", title="No way to fix a wrong outcome or carry forecasts out of a broken log",
+         attack="A mistyped resolution was permanent; a log that failed `verify` stranded its open forecasts.",
+         today="`correct` appends a correction with a note; `salvage` writes a new log.",
+         size=None, status=FIXED,
+         tests=["test_correct_keeps_the_first_outcome_and_is_counted", "test_correct_needs_a_resolution",
+                "test_salvage_copies_the_readable_part_into_a_new_log"]),
+    dict(id="A27", found="round 2, B", title="Retrying a command that worked duplicated forecasts",
+         attack="Running the same `capture` twice doubled n and made flags easier to get.",
+         today="A forecast identical to one still open is refused unless `--again`.",
+         size=None, status=FIXED, tests=["test_retrying_add_or_capture_does_not_duplicate"]),
+    dict(id="A28", found="round 2, A and B", title="A calibrated row shows some flag more often than each test's rate",
+         attack="Each row gets two tests; readers act on any flag.",
+         today="Unchanged, printed in every report with the worst measured row.",
+         size=lambda res, f: "Worst measured row (%d forecasts stated at %s): %s of calibrated logs showed at "
+                             "least one flag; one test alone, worst row %s."
+                             % (f["either_row"]["n"], f["either_row"]["stated"], p1(f["either"]), p1(f["one"])),
+         status=DECLARED, tests=["test_report_states_power_and_never_says_calibrated"]),
+    dict(id="A29", found="round 2, A", title="A 100% forecast that failed was not called out",
+         attack="Only the total count is tested, so a row with an impossible miss could read LEANS NO.",
+         today="The report opens with a warning counting forecasts that said 0% or 100% and were wrong.",
+         size=None, status=FIXED, tests=["test_certain_and_wrong_is_called_out"]),
+    dict(id="A30", found="round 2, B", title="Probabilities were silently rounded",
+         attack="0.9999999 was stored as 1.0, and one miss then gave p = 0.",
+         today="A probability with more decimal places than the log stores is refused.",
+         size=None, status=FIXED, tests=["test_probabilities_are_never_rounded"]),
+    dict(id="A31", found="round 2, A and B", title="\"FORECASTS:\" and \"My forecast:\" lines were ignored without a word",
+         attack="Plausible agent output outside the documented shape was skipped silently.",
+         today="A line holding the word forecast or forecasts in any case and a digit, with a `|` or with a "
+               "colon or equals sign right after the word, is treated as an attempt: it is recorded if it reads "
+               "as one point probability, and stops the capture otherwise. Prose that mentions a forecast "
+               "without those marks is still ignored.",
+         size=None, status=FIXED, tests=["test_near_miss_forecast_lines_are_not_skipped"]),
+    dict(id="A32", found="round 2, B", title="The confidence verdict is an average over probability bands",
+         attack="An agent too sure above 80% and not sure enough below it is flagged about as often as a calibrated one.",
+         today="Unchanged and declared under \"What it is not\". Its size is not measured in this repository.",
+         size=None, status=DECLARED, tests=[]),
+    dict(id="A33", found="round 2, B", title="`verify` never read the format number",
+         attack="A line with another `fmt` value passed.",
+         today="`verify` reports any line whose format is not the one this version reads.",
+         size=None, status=FIXED, tests=["test_unknown_format_number_fails_verify"]),
+    dict(id="A34", found="round 2, A and B", title="Smaller findings",
+         attack="`resolve` on a missing log created an empty file; control characters in claims reached the "
+                "terminal; the launcher failed through a symlink; `--log` after the command was rejected.",
+         today="Each is fixed.", size=None, status=FIXED,
+         tests=["test_resolve_on_a_missing_log_creates_nothing", "test_control_characters_in_claims_refused",
+                "test_launcher_through_a_symlink", "test_log_option_after_the_command"]),
+    dict(id="A35", found="rounds 1 and 2, A and B", title="What no code can fix",
+         attack="The clock is the writer's; the resolver is the oracle; nothing shows a forecast was blind; "
+                "misses can be left unresolved; the base-rate Brier uses hindsight; every write re-reads the "
+                "whole log; Windows locking is untested.",
+         today="Each is stated in the README under \"What it is not\" or \"Known limits\". Open forecasts past "
+               "their due date are counted in every report.",
+         size=None, status=DECLARED, tests=["test_void_and_open_not_scored_and_past_due_warned"]),
+]
+
+
+def render(res, f):
+    out = ["# Attacks", "",
+           "This file is written by `tools/docs.py` from `tools/attacks.py` and `benchmarks/results.json`; a test "
+           "fails if it is edited by hand or if a test named here does not exist.", "",
+           "`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and "
+           "no context, and was asked to make the tool give a false answer or to find a claim the code does not "
+           "keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); "
+           "round 3 looked at 0.4.0. No human statistician has audited it.", "",
+           "Every finding that could change an answer is listed, with what happens today. \"Measured size\" comes "
+           "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 2,000+ "
+           "forecasts and for repeated looks); the tests the earlier versions used are kept in "
+           "`benchmarks/retired.py` only so that their size can be measured here." % res["runs"], "",
+           "Status: **fixed** (the attack no longer works), **declared limit** (it still works; the README says "
+           "so, with its size where there is one), **experimental** (the feature is kept but is outside the "
+           "verdict guarantee), **open**.", ""]
+    counts = {}
+    for a in ATTACKS:
+        counts[a["status"]] = counts.get(a["status"], 0) + 1
+    out.append("Totals: " + ", ".join("%d %s" % (counts[s], s) for s in (FIXED, DECLARED, EXPERIMENTAL, OPEN) if s in counts) + ".")
+    out.append("")
+    for a in ATTACKS:
+        out += ["## %s · %s" % (a["id"], a["title"]), "",
+                "- **Found by:** %s" % a["found"],
+                "- **Attack:** %s" % a["attack"],
+                "- **Today (%s):** %s" % (a["status"], a["today"]),
+                "- **Measured size:** %s" % (a["size"](res, f) if a["size"] else "not a rate."),
+                "- **Tests:** %s" % (", ".join("`%s`" % t for t in a["tests"]) if a["tests"] else "none."), ""]
+    return "\n".join(out)

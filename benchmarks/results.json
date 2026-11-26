@@ -1,0 +1,447 @@
+{
+ "alpha": 0.05,
+ "cluster": [
+  {
+   "batches": 4,
+   "confidence_flagged": 0.0,
+   "confidence_p_below_5": 0.8,
+   "lean_flagged": 0.0,
+   "lean_p_below_5": 0.8,
+   "link": "full",
+   "logs": 5000,
+   "p": "30%",
+   "size": 10,
+   "verdict_given": false
+  },
+  {
+   "batches": 5,
+   "confidence_flagged": 0.0,
+   "confidence_p_below_5": 0.8,
+   "lean_flagged": 0.0,
+   "lean_p_below_5": 0.8,
+   "link": "full",
+   "logs": 5000,
+   "p": "10%",
+   "size": 10,
+   "verdict_given": false
+  },
+  {
+   "batches": 10,
+   "confidence_flagged": 1.0,
+   "confidence_p_below_5": 1.0,
+   "lean_flagged": 1.0,
+   "lean_p_below_5": 1.0,
+   "link": "full",
+   "logs": 5000,
+   "p": "30%",
+   "size": 3,
+   "verdict_given": true
+  },
+  {
+   "batches": 4,
+   "confidence_flagged": 0.0,
+   "confidence_p_below_5": 0.9,
+   "lean_flagged": 0.0,
+   "lean_p_below_5": 0.9,
+   "link": "full",
+   "logs": 5000,
+   "p": "70%",
+   "size": 10,
+   "verdict_given": false
+  },
+  {
+   "batches": 30,
+   "confidence_flagged": 2.7,
+   "confidence_p_below_5": 2.7,
+   "lean_flagged": 2.7,
+   "lean_p_below_5": 2.7,
+   "link": "full",
+   "logs": 5000,
+   "p": "70%",
+   "size": 10,
+   "verdict_given": true
+  },
+  {
+   "batches": 100,
+   "confidence_flagged": 3.8,
+   "confidence_p_below_5": 3.8,
+   "lean_flagged": 3.8,
+   "lean_p_below_5": 3.8,
+   "link": "full",
+   "logs": 5000,
+   "p": "30%",
+   "size": 3,
+   "verdict_given": true
+  },
+  {
+   "batches": 10,
+   "confidence_flagged": 0.2,
+   "confidence_p_below_5": 0.2,
+   "lean_flagged": 0.2,
+   "lean_p_below_5": 0.2,
+   "link": "half",
+   "logs": 5000,
+   "p": "30%",
+   "size": 3,
+   "verdict_given": true
+  },
+  {
+   "batches": 30,
+   "confidence_flagged": 0.1,
+   "confidence_p_below_5": 0.1,
+   "lean_flagged": 0.1,
+   "lean_p_below_5": 0.1,
+   "link": "half",
+   "logs": 5000,
+   "p": "70%",
+   "size": 10,
+   "verdict_given": true
+  },
+  {
+   "batches": 2,
+   "confidence_flagged": 0.0,
+   "confidence_p_below_5": 0.1,
+   "lean_flagged": 0.0,
+   "lean_p_below_5": 0.1,
+   "link": "full",
+   "logs": 5000,
+   "p": "5%",
+   "size": 5,
+   "verdict_given": false
+  },
+  {
+   "batches": 20,
+   "confidence_flagged": 1.6,
+   "confidence_p_below_5": 1.6,
+   "lean_flagged": 1.6,
+   "lean_p_below_5": 1.6,
+   "link": "full",
+   "logs": 5000,
+   "p": "5%",
+   "size": 3,
+   "verdict_given": true
+  }
+ ],
+ "detection": [
+  {
+   "agent": "comes true at half the stated chance",
+   "confidence": 1.4,
+   "kind": "half",
+   "lean": 16.9,
+   "logs": 5000,
+   "n": 10,
+   "stated": "25–60%"
+  },
+  {
+   "agent": "comes true at half the stated chance",
+   "confidence": 5.3,
+   "kind": "half",
+   "lean": 64.3,
+   "logs": 5000,
+   "n": 30,
+   "stated": "25–60%"
+  },
+  {
+   "agent": "comes true at half the stated chance",
+   "confidence": 18.2,
+   "kind": "half",
+   "lean": 99.7,
+   "logs": 5000,
+   "n": 100,
+   "stated": "25–60%"
+  },
+  {
+   "agent": "too extreme (90% is really 62%)",
+   "confidence": 90.6,
+   "kind": "extreme",
+   "lean": 18.0,
+   "logs": 5000,
+   "n": 30,
+   "stated": "80–95% or 5–20%"
+  },
+  {
+   "agent": "too extreme (90% is really 62%)",
+   "confidence": 100.0,
+   "kind": "extreme",
+   "lean": 21.8,
+   "logs": 5000,
+   "n": 100,
+   "stated": "80–95% or 5–20%"
+  },
+  {
+   "agent": "slope 0.5 (too sure)",
+   "confidence": 17.7,
+   "kind": 0.5,
+   "lean": 5.6,
+   "logs": 5000,
+   "n": 30,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 0.5 (too sure)",
+   "confidence": 53.0,
+   "kind": 0.5,
+   "lean": 7.0,
+   "logs": 5000,
+   "n": 100,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 0.5 (too sure)",
+   "confidence": 94.6,
+   "kind": 0.5,
+   "lean": 7.5,
+   "logs": 5000,
+   "n": 300,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 0.7 (too sure)",
+   "confidence": 7.7,
+   "kind": 0.7,
+   "lean": 4.6,
+   "logs": 5000,
+   "n": 30,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 0.7 (too sure)",
+   "confidence": 21.2,
+   "kind": 0.7,
+   "lean": 5.5,
+   "logs": 5000,
+   "n": 100,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 0.7 (too sure)",
+   "confidence": 53.4,
+   "kind": 0.7,
+   "lean": 6.5,
+   "logs": 5000,
+   "n": 300,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 2 (not sure enough)",
+   "confidence": 18.9,
+   "kind": 2.0,
+   "lean": 1.2,
+   "logs": 5000,
+   "n": 30,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "slope 2 (not sure enough)",
+   "confidence": 72.2,
+   "kind": 2.0,
+   "lean": 1.2,
+   "logs": 5000,
+   "n": 100,
+   "stated": "5–95%"
+  }
+ ],
+ "false_alarm": [
+  {
+   "confidence": 1.1,
+   "either": 1.1,
+   "lean": 1.1,
+   "logs": 5000,
+   "n": 10,
+   "stated": "5%"
+  },
+  {
+   "confidence": 1.2,
+   "either": 1.2,
+   "lean": 1.2,
+   "logs": 5000,
+   "n": 10,
+   "stated": "5–15%"
+  },
+  {
+   "confidence": 1.7,
+   "either": 3.8,
+   "lean": 2.3,
+   "logs": 5000,
+   "n": 10,
+   "stated": "5–95%"
+  },
+  {
+   "confidence": 1.7,
+   "either": 1.7,
+   "lean": 1.7,
+   "logs": 5000,
+   "n": 30,
+   "stated": "1–10%"
+  },
+  {
+   "confidence": 3.1,
+   "either": 3.1,
+   "lean": 3.1,
+   "logs": 5000,
+   "n": 30,
+   "stated": "5–30%"
+  },
+  {
+   "confidence": 3.2,
+   "either": 5.9,
+   "lean": 3.0,
+   "logs": 5000,
+   "n": 30,
+   "stated": "25–60%"
+  },
+  {
+   "confidence": 3.5,
+   "either": 3.5,
+   "lean": 3.5,
+   "logs": 5000,
+   "n": 30,
+   "stated": "50–90%"
+  },
+  {
+   "confidence": 1.4,
+   "either": 1.4,
+   "lean": 1.4,
+   "logs": 5000,
+   "n": 30,
+   "stated": "85–99%"
+  },
+  {
+   "confidence": 3.2,
+   "either": 6.1,
+   "lean": 3.1,
+   "logs": 5000,
+   "n": 30,
+   "stated": "5–95%"
+  },
+  {
+   "confidence": 4.1,
+   "either": 7.7,
+   "lean": 3.7,
+   "logs": 5000,
+   "n": 100,
+   "stated": "5–95%"
+  },
+  {
+   "confidence": 4.4,
+   "either": 8.4,
+   "lean": 4.2,
+   "logs": 5000,
+   "n": 300,
+   "stated": "5–95%"
+  },
+  {
+   "confidence": 4.2,
+   "either": 4.2,
+   "lean": 4.2,
+   "logs": 500,
+   "n": 2001,
+   "stated": "0.2%"
+  },
+  {
+   "confidence": 4.2,
+   "either": 4.2,
+   "lean": 4.2,
+   "logs": 500,
+   "n": 3000,
+   "stated": "0.3%"
+  }
+ ],
+ "looks": [
+  {
+   "confidence": 13.4,
+   "every": 1,
+   "lean": 13.2,
+   "logs": 500,
+   "upto": 50
+  },
+  {
+   "confidence": 21.4,
+   "every": 1,
+   "lean": 17.2,
+   "logs": 500,
+   "upto": 100
+  },
+  {
+   "confidence": 23.2,
+   "every": 10,
+   "lean": 20.0,
+   "logs": 500,
+   "upto": 300
+  }
+ ],
+ "min_n": 10,
+ "retired": [
+  {
+   "current": 1.4,
+   "logs": 5000,
+   "retired": 58.4,
+   "setup": "10 forecasts at 5%",
+   "test": "student_t"
+  },
+  {
+   "current": 1.2,
+   "logs": 5000,
+   "retired": 34.9,
+   "setup": "10 forecasts at 5–15%",
+   "test": "student_t"
+  },
+  {
+   "current": 1.7,
+   "logs": 5000,
+   "retired": 17.8,
+   "setup": "30 forecasts at 1–10%",
+   "test": "student_t"
+  },
+  {
+   "current": 3.2,
+   "logs": 5000,
+   "retired": 4.7,
+   "setup": "30 forecasts at 25–60%",
+   "test": "student_t"
+  },
+  {
+   "current": 4.4,
+   "logs": 500,
+   "retired": 8.4,
+   "setup": "2001 forecasts at 0.2%",
+   "test": "normal_large_n"
+  },
+  {
+   "current": 4.8,
+   "logs": 500,
+   "retired": 6.8,
+   "setup": "3000 forecasts at 0.3%",
+   "test": "normal_large_n"
+  },
+  {
+   "current": 0.0,
+   "logs": 5000,
+   "retired": 8.8,
+   "setup": "4 batches × 10 at 30%, fully linked",
+   "test": "cluster_normal"
+  },
+  {
+   "current": 0.0,
+   "logs": 5000,
+   "retired": 8.1,
+   "setup": "5 batches × 10 at 10%, fully linked",
+   "test": "cluster_normal"
+  },
+  {
+   "current": 1.1,
+   "logs": 5000,
+   "retired": 7.2,
+   "setup": "10 batches × 3 at 30%, fully linked",
+   "test": "cluster_normal"
+  },
+  {
+   "current": 0.0,
+   "logs": 5000,
+   "retired": 9.7,
+   "setup": "2 batches × 5 at 5%, fully linked",
+   "test": "cluster_normal"
+  }
+ ],
+ "runs": 5000
+}

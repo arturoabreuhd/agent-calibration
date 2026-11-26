@@ -160,6 +160,9 @@ def cmd_import(args):
         res = import_seal(log, args.seal, dry_run=args.dry_run)
     else:
         res = import_csv(log, args.csv, dry_run=args.dry_run)
+    print("Experimental, outside the verdict guarantee: imported forecasts are marked source=import, "
+          "because this tool did not see when they were written; 'report --live-only' leaves them out.",
+          file=sys.stderr)
     print("%s %d new forecast(s)%s; %s %d outcome(s) for open forecasts imported earlier; "
           "%d row(s) were already in the log and left as they are" % (
               "would import" if args.dry_run else "imported", res["imported"],
@@ -185,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--model", help="model behind the agent, e.g. model-A")
         p.add_argument("--due", help="date the outcome should be known, YYYY-MM-DD (optional)")
         p.add_argument("--tag", action="append", help="label, repeatable")
-        p.add_argument("--batch", help="name shared by forecasts whose outcomes are linked: same question, or results of one run (for --cluster batch)")
+        p.add_argument("--batch", help="name shared by forecasts whose outcomes are linked: same question, or results of one run")
 
     p = sub.add_parser("add", help="record one probability before the outcome is known")
     p.add_argument("probability", help="0.4 or 40%%: the chance the claim comes true (a bare 40 or 1 is refused)")
@@ -219,7 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--by", action="append", choices=GROUP_FIELDS,
                    help="group rows by this field; repeatable (default: agent and model)")
     p.add_argument("--cluster", choices=CLUSTER_FIELDS,
-                   help="let forecasts sharing this field be fully correlated in the verdict (conservative)")
+                   help="EXPERIMENTAL, outside the verdict guarantee: also test with forecasts sharing this "
+                        "field fully linked, and keep the larger p-value (can remove flags, never adds one)")
     p.add_argument("--bins", type=int, default=5, help="reliability table bins (2-20, default 5)")
     p.add_argument("--live-only", action="store_true", help="leave out imported forecasts")
     p.add_argument("--json", action="store_true")
@@ -243,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--to", required=True, help="path of the new log (must not exist)")
     p.set_defaults(fn=cmd_salvage)
 
-    p = sub.add_parser("import", help="bring in forecasts from a CSV or a seal sealbook (marked imported)")
+    p = sub.add_parser("import", help="EXPERIMENTAL: bring in forecasts from a CSV or a seal sealbook (marked imported)")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--csv", help="CSV with agent, probability, text, outcome, said_at (+ optional columns)")
     g.add_argument("--seal", help="path to a seal sealbook folder (read only)")

@@ -1,6 +1,6 @@
 ---
 name: agent-calibration
-description: Keep a log of the probabilities that AI agents (subagents, reviewers, planners, or Claude itself) give BEFORE an outcome is known ("this test will pass: 40%"), resolve them afterwards, and measure per agent and per model how often the claims came true against what was said (Brier score against the base rate, exact tests for leaning toward "yes" and for being too sure, reliability table). Use when the user asks whether their agents or models are overconfident, optimistic or calibrated, wants to track or score agents' predictions, priors or confidence, wants subagents to state a probability before running an experiment, test, backtest or fix, or asks how much to trust an agent's stated chance.
+description: Keep a log of the probabilities that AI agents (subagents, reviewers, planners, or Claude itself) give BEFORE an outcome is known ("this test will pass: 40%"), resolve them afterwards, and measure per agent and per model how often the claims came true against what was said (Brier score against the base rate, exact tests that can flag leaning toward "yes" and being too sure, reliability table). It can find miscalibration; it never certifies calibration. Use when the user asks whether their agents or models are overconfident, optimistic or calibrated, wants to track or score agents' predictions, priors or confidence, wants subagents to state a probability before running an experiment, test, backtest or fix, or asks how much to trust an agent's stated chance.
 ---
 
 # agent-calibration
@@ -27,8 +27,8 @@ subagents work in other folders or worktrees, give everyone the same
 
 - **The outcome is already known or visible.** A probability written after
   seeing the result measures nothing. Do not log it as live. If the user has
-  old forecasts with timestamps, `import --csv` marks them `source=import` and
-  the report counts them apart.
+  old forecasts with timestamps, `import --csv` (experimental) marks them
+  `source=import` and the report counts them apart.
 - **The claim is not yes/no or cannot be settled by a stranger** ("the code
   gets better", "the market looks weak"). Rewrite it as a checkable yes/no
   claim first, or do not log it.
@@ -50,14 +50,13 @@ subagents work in other folders or worktrees, give everyone the same
    step that dispatches the work.
 3. **One checkable claim per forecast.** "All tests in tests/ pass on the first
    run after this change" is good. "The change works" is not.
-4. **Linked outcomes, same batch.** Give one `--batch` name to forecasts whose
-   *outcomes* are tied together: the same question asked several times or to
-   several agents, or results that come from the same run (for example "the
-   suite passes" and "lint is clean" after the same patch). Forecasts about
-   separate things (twelve different tickets, even in one reply) do **not**
-   share a batch: give each its own or none. Putting a whole reply in one
-   batch makes `--cluster batch` count it once, so a verdict would need ten
-   replies.
+4. **Linked outcomes are a problem the tool does not solve.** The tests assume
+   that outcomes are independent. The same question asked several times, or
+   several results of one run ("the suite passes" and "lint is clean" after
+   the same patch), are linked, and make flags easier to get. Give such
+   forecasts one `--batch` name so the link is on record, and tell the user
+   when a flagged row is mostly linked forecasts. Forecasts about separate
+   things do **not** share a batch.
 5. **Your own claims count too.** When you (the coordinating agent) are about
    to tell the user "this looks promising", write the number first
    (`--agent coordinator`). Optimistic words with no number cannot be scored.
@@ -73,15 +72,15 @@ FORECAST: <probability, e.g. 30%> | <claim a stranger could check>
 Then record every such line from the subagent's reply:
 
 ```bash
-agent-cal capture reply.txt --agent explorer-1 --model <model id> --batch task-17
+agent-cal capture reply.txt --agent explorer-1 --model <model id>
 echo "FORECAST: 30% | the patch fixes the failing test" | agent-cal capture - --agent coordinator
 ```
 
 Or one at a time: `agent-cal add 30% "the patch fixes the failing test" --agent reviewer --model <model id>`.
 `capture` reads these lines inside lists, headings, quotes, backticks and
-tables. If any line with `FORECAST` cannot be read, it lists the line and
-records **nothing**; fix the reply (or ask the agent for a number) and run the
-same capture again. It refuses anything that is not one number: `>90%`,
+tables. If any line that looks like a forecast cannot be read, it lists the
+line and records **nothing**; fix the reply (or ask the agent for a number)
+and run the same capture again. It refuses anything that is not one number: `>90%`,
 `~40%`, `-40%`, ranges, two FORECASTs on one line. Ask the agent for a single
 probability; do not pick one for it. Several subagents can write to one log at the same time.
 
@@ -116,55 +115,64 @@ agent-cal resolve <id> void --note "the task was cancelled before it ran"
 
 ```bash
 agent-cal report                      # overall, by agent, by model, reliability table
-agent-cal report --cluster batch      # batches may be fully correlated (conservative)
 agent-cal report --by tag --live-only
 agent-cal verify                      # hash chain and order
 agent-cal head                        # SEQ:HASH; suggest the user saves it outside the log
 ```
 
+The tool can find a defect. It cannot certify that there is none. Each row
+gets one of three answers from each of two tests:
+
+- a **flag**: LEANS YES / LEANS NO (the claims, as worded, came true less /
+  more often than said; this depends on wording: "tests pass: 90%" and "tests
+  fail: 10%" lean opposite ways) or TOO SURE / NOT SURE ENOUGH (each forecast
+  folded to the side the agent favoured; TOO SURE is overconfident in the usual
+  sense and does not depend on wording). Quote the "sure" and "right" numbers;
+- **no flag at this sample size**;
+- **too few to tell** (under 10 resolved forecasts).
+
 When you read a report to the user, say:
+
 - the overall line in plain words ("agents said 40% on average; 15% came true");
-- the verdict for each agent or model **only if it has one** (10+ resolved
-  forecasts); otherwise "too few to tell";
-- what the two verdicts mean (each flags a calibrated agent at most 5% of the
-  time):
-  - **lean, as worded**: "LEANS YES" = the claims, as written, came true
-    significantly less often than the probabilities said. It depends on
-    wording: "tests pass: 90%" and "tests fail: 10%" lean opposite ways.
-  - **confidence**: each forecast folded to the side the agent favoured.
-    "TOO SURE" = the favoured side happened significantly less often than the
-    agent's confidence (overconfident in the usual sense: too extreme). It does
-    not depend on wording. Quote its "sure" and "right" numbers.
-  - "no clear …" is **not** "calibrated": both tests have low power. Against
-    the textbook overconfident agent (log-odds slope 0.5) the confidence test
-    flags only about 1 log in 5 at 30 forecasts and about half at 100. Check
-    the reliability table too;
-  - a calibrated row shows at least one of the two flags more often than 5%
-    (up to about 9% when probabilities are spread out), because it is tested
-    twice;
+- each row's flag, if it has one, and what it means;
+<!-- gen:skill -->
+- "no flag at this sample size" is **not** "calibrated". Never say an agent is calibrated. Say the
+  two tests did not fire, and give the power the report prints: against a textbook too-sure agent the
+  confidence test fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300.
+- A calibrated row shows at least one of the two flags more often than 5%, because it is tested twice:
+  8.4% of calibrated logs in the worst measured row.
+- Read the report at points decided in advance (for example every 30 new resolutions), not after every
+  resolution. Measured: looking every resolution up to 50 forecasts, the lean test fired at least once in 13% of calibrated logs and the confidence test in 13%; looking every resolution up to 100 forecasts, the lean test fired at least once in 17% of calibrated logs and the confidence test in 21%; looking every 10 resolutions up to 300 forecasts, the lean test fired at least once in 20% of calibrated logs and the confidence test in 23%.
+- If LEANS YES/NO appears together with TOO SURE, say the lean may come from being too sure: on an agent
+  built to be too extreme with no lean, the lean test still fired in 18% of logs of 30 forecasts.
+<!-- /gen:skill -->
 - whether Brier beats the base-rate column; if not, one fixed number would
   have done better than the agent's probabilities;
 - that with several rows, some can be flagged by chance (the report says how
   many);
-- that with few forecasts the test misses real bias often: no verdict is not
-  evidence of calibration;
-- if `--cluster batch` was used, that it assumes the worst case (each batch
-  decided by one coin), so it is strict.
-
-Read the report at points decided in advance (for example every 30 new
-resolutions), not after every resolution: looking again and again until
-something is flagged raises the chance of a false flag far above 5% (about 1
-in 5 calibrated agents by 100 forecasts, if checked after every resolution).
-If LEANS YES/NO appears together with TOO SURE, say that the lean may come
-from being too sure, not from a real lean.
+- any warning the report opens with (past-due forecasts, forecasts at 0% or
+  100% that were wrong, a log that failed verification).
 
 When the user asks "are my agents overconfident?", answer from the
 **confidence** verdict and the reliability table; answer "do they run too
-optimistic about yes?" from the lean.
+optimistic about yes?" from the lean. If neither test fired, the answer is "the
+tests did not find it at this sample size", not "no".
 
 Do not turn the "came true N times as often as stated" line into a rule for
 correcting future probabilities without saying it holds only for the range of
 probabilities and kinds of tasks already in the log.
+
+## Experimental, outside the verdict guarantee
+
+Say "experimental" when you use either of these:
+
+- `agent-cal report --cluster batch` also tests each row with every batch
+  decided by one draw and keeps the larger p-value. It can remove a flag and
+  never adds one. Its bound on false flags is proven only for independent
+  forecasts and for fully linked batches.
+- `agent-cal import --csv` and `import --seal` bring in forecasts the tool did
+  not see being written. The report says how many are scored; `--live-only`
+  leaves them out.
 
 ## Limits to state if asked
 
@@ -173,8 +181,9 @@ probabilities and kinds of tasks already in the log.
   or a log rewritten with all hashes recomputed, unless a head from
   `agent-cal head` was saved outside the log (`verify --head SEQ:HASH`).
 - The tool cannot know whether a forecast was really written before the agent
-  could see the outcome. That depends on how it is used (rule 2 above).
+  could see the outcome. That depends on logging before the result exists (see the rules above).
 - Outcomes are entered by whoever resolves them; `--note` should say how they
   know.
-- `import --seal` reads a sealbook from the sibling tool `seal`; run
-  `seal verify` on it first. Only public, resolved, on-time predictions come in.
+- `import --seal` (experimental) reads a sealbook from the sibling tool
+  `seal`, which is not public yet. Only public, resolved, on-time predictions
+  come in.

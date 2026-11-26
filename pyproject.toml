@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-calibration"
-version = "0.3.0"
+version = "0.4.0"
 description = "Log the probabilities your AI agents give before the outcome, resolve them later, and measure calibration per agent and per model."
 readme = "README.md"
 license = "MIT"

@@ -1,6 +1,6 @@
 {
   "name": "agent-calibration",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Log the probabilities your AI agents give before the outcome, resolve them later, and see per agent and per model whether they lean toward yes and whether they are too sure (exact tests), with Brier vs base rate and a reliability table.",
   "author": { "name": "arturoabreuhd" },
   "license": "MIT",

@@ -16,9 +16,11 @@ its false-alarm rate is at most 5% at any n, and below 5% for small logs
 With clusters (``--cluster``), forecasts in one cluster may be correlated in
 an unknown way. The test then also computes the exact distribution when every
 cluster is decided by a single draw (forecast i in the cluster comes true when
-U < p_i, the strongest positive link calibration allows), and reports the
-larger of the two p-values. Between "independent" and "fully linked" the
-false-alarm rate is measured, not proven (benchmarks/false_alarm.py).
+U < p_i), and reports the larger of the two p-values, so --cluster can remove
+a flag and never adds one. It is EXPERIMENTAL and outside the verdict
+guarantee: the 5% bound holds for independent forecasts and for fully linked
+clusters; for any other dependence it is measured at a few points
+(benchmarks/false_alarm.py), not proven.
 
 Two verdicts use this test:
 
@@ -40,6 +42,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 Pair = Tuple[float, int]
 MIN_N_FOR_VERDICT = 10
 ALPHA = 0.05
+# What a row says when a test did not fire. It is never "calibrated": the tests
+# have low power (benchmarks/results.json), so no flag is not a finding.
+NO_FLAG = "no flag at this sample size"
 
 
 def brier(pairs: Sequence[Pair]) -> Optional[float]:
@@ -198,7 +203,7 @@ def lean_verdict(n: int, test: dict, clustered: bool = False, too_sure: bool = F
         return "LEANS YES: came true less often than said (%s%s)" % (_fmt_p(p), caveat)
     if p < ALPHA and test["hits"] > test["expected"]:
         return "LEANS NO: came true more often than said (%s%s)" % (_fmt_p(p), caveat)
-    return "no clear lean (%s)" % _fmt_p(p)
+    return "%s (%s)" % (NO_FLAG, _fmt_p(p))
 
 
 def confidence_verdict(n: int, test: dict, sure: float, right: float, clustered: bool = False) -> str:
@@ -212,7 +217,7 @@ def confidence_verdict(n: int, test: dict, sure: float, right: float, clustered:
         return "TOO SURE (%s)" % nums
     if p < ALPHA and test["hits"] > test["expected"]:
         return "NOT SURE ENOUGH (%s)" % nums
-    return "no clear over- or underconfidence (%s)" % nums
+    return "%s (%s)" % (NO_FLAG, nums)
 
 
 def summarize(pairs: Sequence[Pair], clusters: Optional[Sequence[str]] = None) -> dict:
