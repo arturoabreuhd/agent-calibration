@@ -31,7 +31,7 @@ FIXED, DECLARED, EXPERIMENTAL, OPEN = "fixed", "declared limit", "known limit, e
 # Entries about capture, salvage, import and --cluster never say "fixed": each fix so far was reopened by a
 # variation in the next review, so they are listed as known limits of experimental features.
 EXPERIMENTAL_IDS = {"A04", "A07", "A08", "A12", "A13", "A17", "A20", "A21", "A31", "A37", "A38", "A39", "A40",
-                    "A41", "A48", "A49", "A50", "A51", "A52", "A53", "A54", "A55"}
+                    "A41", "A48", "A49", "A50", "A51", "A52", "A53", "A54", "A55", "A61"}
 
 ATTACKS = [
     # ---- round 1 (0.1.0) ---------------------------------------------------
@@ -429,6 +429,53 @@ ATTACKS = [
          today="Unchanged in substance. The README now says exactly what each test checks and what only the "
                "long manual command checks; a row of every section of the benchmark is rerun by the test.",
          size=None, status=DECLARED, tests=["test_results_file_matches_a_fresh_run_of_sampled_rows"]),
+    # ---- round 5 (0.4.0, fourth commit) ---------------------------------------
+    dict(id="A59", found="round 5, E (blocking)",
+         title="The bound on false flags fails when the agent chooses its next forecast by its record",
+         attack="The documents said each test flags a calibrated agent at most once in twenty \"by "
+                "construction\", given independent outcomes and one look. A calibrated agent that, after a bad "
+                "run, takes only easy tasks or states only certain claims is flagged more often: its stated "
+                "probabilities then depend on earlier outcomes, and the test's distribution no longer applies.",
+         today="The test is unchanged. Every statement of the bound now carries both conditions (independent "
+               "outcomes; stated probabilities that do not depend on earlier outcomes), the report says so, "
+               "and the benchmark measures the failure. The tool cannot detect it from a log.",
+         size=lambda res, f: "; ".join(
+             "%d forecasts, after a flag the agent takes only %s: lean %s, confidence %s, either %s"
+             % (r["n"], "easy tasks" if r["policy"] == "easy" else "certain claims", p1(r["lean"]),
+                p1(r["confidence"]), p1(r["either"])) for r in res["adaptive"])
+             + " of calibrated logs flagged, one look.",
+         status=DECLARED,
+         tests=["test_known_limits_carry_their_measured_size", "test_exact_size_of_both_tests_never_exceeds_the_rate"]),
+    dict(id="A60", found="round 5, E (blocking)",
+         title="Writers racing to create a new log could lose a forecast that `add` had reported as recorded",
+         attack="A refused first write removed the empty log file after releasing the lock; another writer "
+                "that already held the file wrote its line into a removed file, printed an id and exited zero. "
+                "The cleanup had been added one round earlier (A55).",
+         today="No code path removes the log file. A refused first write leaves an empty file, and the "
+               "README says so. A test starts refused and accepted writers together on new logs and checks "
+               "that every id printed is in the log.",
+         size=None, status=FIXED,
+         tests=["test_writers_racing_on_a_new_log_lose_nothing", "test_a_refused_first_write_never_removes_the_log_file",
+                "test_the_log_only_grows"]),
+    dict(id="A61", found="round 5, E (blocking)",
+         title="`salvage` dropped intact outcome lines and reported that it had left out none",
+         attack="Two copies of a log joined (one forecast resolved twice), or an outcome placed above its "
+                "forecast: the extra or early line was not carried over, the count printed zero and the exit "
+                "code was zero.",
+         today="`salvage` counts every intact line it does not use and exits with a non-zero code when there "
+               "is one. The outcome on such a line is still not carried over.",
+         size=None, status=EXPERIMENTAL, tests=["test_salvage_counts_intact_lines_it_does_not_use"]),
+    dict(id="A62", found="round 5, E", title="The JSON report of a broken log carried no warning",
+         attack="`report --json` on a log that fails `verify` gave numbers from the readable part with only a "
+                "list of problems among its keys.",
+         today="The JSON has a `warning` field that says so.",
+         size=None, status=FIXED, tests=["test_json_report_of_a_broken_log_carries_a_warning"]),
+    dict(id="A63", found="round 5, E", title="Smaller findings of round 5",
+         attack="Blank lines inserted in a log pass `verify`; a forecast with no batch counts as its own "
+                "cluster, so \"ten batches\" was loosely worded; `capture` records a FORECAST line inside an "
+                "HTML comment; a log path that is a device file stores nothing.",
+         today="The first three are now stated in the README. The last is unchanged.",
+         size=None, status=DECLARED, tests=[]),
 ]
 
 for _a in ATTACKS:
@@ -447,7 +494,10 @@ def render(res, f):
            "their findings are answered in the same version. Rounds 3 and 4 found three blocking defects, "
            "all in `capture`, `salvage` and in sentences wider than the code; after round 4 those commands "
            "were marked experimental and the sentences about the core were cut down to what a generated test "
-           "walks. No human statistician has audited it.", "",
+           "walks. Round 5 (reviewer E) then found three more: one in the core (A60, a race introduced by a "
+           "fix of round 4), one in `salvage` (A61) and one in the statistics (A59, a condition the bound "
+           "needs and the documents did not state). The answers to round 5 have not been reviewed blind. No "
+           "human statistician has audited it.", "",
            "The findings that could change an answer are listed, with what happens today; small ones are "
            "grouped. \"Measured size\" comes "
            "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 1,000+ "

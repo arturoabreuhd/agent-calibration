@@ -49,7 +49,8 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
     that is not itself a FORECAST line (the claim may wrap). The claim is
     stored as written; only markup that wraps the whole line is removed.
     Returns (forecasts, problems). Each problem is (line number, line, why):
-    a candidate that could not be read is never dropped silently."""
+    a candidate that could not be read is listed, not skipped. A line that is
+    not a candidate (see README, "Known to go wrong") is skipped in silence."""
     found, problems = [], []
     # Only "\n" ends a line; any other separator inside a claim is refused later as a control character.
     lines = [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]

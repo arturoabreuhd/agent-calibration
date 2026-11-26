@@ -506,7 +506,7 @@ class TestRound4(TmpCase):
             rc, out, err = run_cli("--log", str(self.path), "capture", str(reply), "--agent", "s")
             self.assertEqual(rc, 1, second)
             self.assertIn("same claim appears twice", err)
-            self.assertFalse(self.path.exists(), second)
+            self.assertEqual(self.path.read_bytes() if self.path.exists() else b"", b"", second)
         for bad in ("> FORECAST: 90% | tests pass (the other agent said this)", "~~FORECAST: 85% | tests pass~~ withdrawn",
                     "You asked for lines like `FORECAST: 30% | <claim>`.",
                     "FORECAST: <probability, e.g. 30%> | <claim a stranger could check>"):
@@ -556,6 +556,96 @@ class TestRound4(TmpCase):
                            capture_output=True)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr, b"")
+
+
+class TestRound5(TmpCase):
+    """Findings of the fifth blind review (ATTACKS.md A59 on)."""
+
+    def test_writers_racing_on_a_new_log_lose_nothing(self):
+        """A60: a refused first write removed the empty file while another writer held it, and that
+        writer's forecast was lost though it got an id. Refused and accepted writes start together
+        on a log that does not exist yet; every id that was printed must be in the log."""
+        import os
+        import subprocess
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        base = [sys.executable, "-m", "agent_calibration"]
+        for trial in range(12):
+            log = self.dir / ("race%d.jsonl" % trial)
+            procs = []
+            for i in range(6):
+                if i % 2:  # refused inside the write: the same claim twice in one batch
+                    procs.append(subprocess.Popen(base + ["--log", str(log), "capture", "-", "--agent", "r%d" % i],
+                                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE, env=env))
+                else:
+                    procs.append(subprocess.Popen(base + ["--log", str(log), "add", "30%", "claim %d" % i,
+                                                          "--agent", "w%d" % i, "--quiet"],
+                                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE, env=env))
+            ids = []
+            for i, pr in enumerate(procs):
+                out, err = pr.communicate(b"FORECAST: 30% | same\nFORECAST: 40% | same\n" if i % 2 else None)
+                if i % 2:
+                    self.assertEqual(pr.returncode, 1, err)
+                else:
+                    self.assertEqual(pr.returncode, 0, err)
+                    ids.append(out.decode().strip())
+            st = Log(log).state()
+            self.assertEqual(sorted(st), sorted(ids), trial)
+            self.assertEqual(Log(log).verify(), [], trial)
+
+    def test_a_refused_first_write_never_removes_the_log_file(self):
+        with self.assertRaises(LogError):
+            self.log.add_many([dict(probability="30%", text="same", agent="a"),
+                               dict(probability="40%", text="same", agent="a")])
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.path.read_bytes(), b"")
+        self.log.add("30%", "x", agent="a")
+        self.assertEqual(self.log.verify(), [])
+
+    def test_salvage_counts_intact_lines_it_does_not_use(self):
+        """A61: two copies of a log joined (the same forecast resolved twice), or an outcome above
+        its forecast: intact lines were dropped, the count said zero and the exit code was zero."""
+        f = self.log.add("30%", "x", agent="a")
+        g = self.log.add("30%", "y", agent="a")
+        self.log.resolve(f["id"], "yes")
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        copy = self.dir / "copy.jsonl"
+        copy.write_text("\n".join(lines[:2]) + "\n", encoding="utf-8")
+        Log(copy, clock=self.log.clock).resolve(f["id"], "no", note="CI log: 3 errors")
+        joined = self.dir / "joined.jsonl"
+        joined.write_text("\n".join(lines + [copy.read_text(encoding="utf-8").splitlines()[-1]]) + "\n",
+                          encoding="utf-8")
+        rc, out, err = run_cli("--log", str(joined), "salvage", "--to", str(self.dir / "n1.jsonl"))
+        self.assertEqual(rc, 3)
+        self.assertIn("1 intact line(s) that conflict with an earlier line", out)
+        self.assertIn("WARNING: lines were left out", out)
+        moved = self.dir / "moved.jsonl"
+        moved.write_text("\n".join([lines[2], lines[0], lines[1]]) + "\n", encoding="utf-8")
+        rc, out, err = run_cli("--log", str(moved), "salvage", "--to", str(self.dir / "n2.jsonl"))
+        self.assertEqual(rc, 3)
+        self.assertIn("1 outcome line(s) with no forecast before them", out)
+        rng = random.Random(61)  # generated: any shuffle or duplication that loses a line is counted
+        for trial in range(60):
+            p = self.dir / ("s%d.jsonl" % trial)
+            body = list(lines)
+            rng.shuffle(body)
+            body += [rng.choice(lines) for _ in range(rng.randint(0, 2))]
+            p.write_text("\n".join(body) + "\n", encoding="utf-8")
+            new = self.dir / ("s%d-new.jsonl" % trial)
+            rc, out, err = run_cli("--log", str(p), "salvage", "--to", str(new))
+            carried = sum(1 + (r["resolution"] is not None) for r in Log(new).state().values())
+            self.assertEqual(rc, 0 if carried == len(body) else 3, (trial, out))
+
+    def test_json_report_of_a_broken_log_carries_a_warning(self):
+        """A62."""
+        self.log.add("30%", "x", agent="a")
+        rc, out, err = run_cli("--log", str(self.path), "report", "--json")
+        self.assertIsNone(json.loads(out)["warning"])
+        with open(self.path, "ab") as fh:
+            fh.write(b'{"torn\n')
+        rc, out, err = run_cli("--log", str(self.path), "report", "--json")
+        self.assertIn("failed verification", json.loads(out)["warning"])
 
 
 if __name__ == "__main__":

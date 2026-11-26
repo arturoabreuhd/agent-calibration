@@ -315,19 +315,8 @@ class Log:
         """Under the lock: read the log, refuse if it fails verification, let
         ``build`` validate everything and return the new entries (without
         chain fields), then append them all at once."""
-        existed = self.path.exists()
-        try:
-            return self._write_locked(build)
-        except BaseException:
-            if not existed:
-                try:
-                    if self.path.stat().st_size == 0:
-                        self.path.unlink()  # a refused first write leaves no empty log behind
-                except OSError:
-                    pass
-            raise
-
-    def _write_locked(self, build) -> List[dict]:
+        # The log file is never removed, not even an empty one left by a refused first write:
+        # another writer may already hold it open, and its line would be lost with the file.
         with _locked(self.path) as fh:
             fh.seek(0)
             data = fh.read()
@@ -511,11 +500,23 @@ class Log:
                 left["malformed"] += 1
             else:
                 kept.append(e)
-        st = self._state(kept)
-        used = set()
-        for rec in st.values():
-            used.add(id(rec["forecast"]))
-        left["orphan"] = sum(1 for e in kept if e["type"] != "forecast" and e["id"] not in st)
+        # Apply the kept lines in file order, counting every line that changes nothing: an outcome
+        # with no forecast before it, a second outcome for one forecast, a correction with nothing
+        # to correct, a repeated forecast id. Those lines are intact but are not carried over.
+        st: Dict[str, dict] = {}
+        left["unused"] = 0
+        for e in kept:
+            rec = st.get(e["id"])
+            if e["type"] == "forecast" and rec is None:
+                st[e["id"]] = {"forecast": e, "resolution": None}
+            elif e["type"] == "resolve" and rec is not None and rec["resolution"] is None:
+                rec["resolution"] = e
+            elif e["type"] == "correct" and rec is not None and rec["resolution"] is not None:
+                rec["resolution"] = e
+            elif rec is None:
+                left["orphan"] += 1
+            else:
+                left["unused"] += 1
         out = []
         for rec in st.values():
             f, r = rec["forecast"], rec["resolution"]

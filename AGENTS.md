@@ -44,7 +44,8 @@ Every change keeps `./check.sh` at PASS. A behaviour change comes with a test.
 ## Invariants: do not break these
 - **No output says an agent is calibrated.** A test that does not fire prints "no flag at this sample
   size" (`test_report_states_power_and_never_says_calibrated`).
-- **The log is append-only.** No code path rewrites, deletes or reorders a line. A wrong outcome is
+- **The log is append-only.** No code path rewrites, deletes or reorders a line, or removes the log
+  file (not even an empty one: `test_writers_racing_on_a_new_log_lose_nothing`). A wrong outcome is
   replaced only by an appended `correct` entry with a note; `salvage` writes a new file.
   Every write validates everything first, then appends under an exclusive file
   lock, all at once (`Log._write`). Writes are refused on a log that fails `verify`.
@@ -52,8 +53,9 @@ Every change keeps `./check.sh` at PASS. A behaviour change comes with a test.
 - **No probability, no forecast.** The tool never invents, defaults or rounds one; a
   bare whole number ("40", "1") is refused rather than guessed.
 - **The confidence verdict does not depend on wording** (`test_confidence_does_not_depend_on_wording`).
-- **With independent forecasts each verdict's false-flag rate stays at or below the stated rate**, at
-  any n; no verdict under the minimum number of forecasts. Any change to the test keeps
+- **With independent outcomes and stated probabilities that do not depend on earlier outcomes, each
+  verdict's false-flag rate stays at or below the stated rate**, at any n; no verdict under the minimum
+  number of forecasts. Never state the bound without both conditions. Any change to the test keeps
   `test_false_alarm_rate_is_at_most_5_percent` passing and reruns the benchmark.
 - **The core is `add`, `resolve`, `correct`, `report`, `verify`, `list`, `head`.** Only the core gets
   "always / never / any" sentences in README.md, SKILL.md and ATTACKS.md, and each such sentence has a

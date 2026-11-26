@@ -56,6 +56,7 @@ FIXED = {
     "2,000": "the size above which 0.2.0 stopped being exact (history; benchmarks/retired.py)",
     "1,000": "the size from which benchmarks/false_alarm.py uses a tenth of the logs",
     "15": "the size of the distortion in the bands row of benchmarks/false_alarm.py",
+    "97%": "the easy task of the adaptive rows of benchmarks/false_alarm.py",
     "0.1.0": "version", "0.2.0": "version", "0.3.0": "version", "0.4.0": "version",
 }
 
@@ -102,6 +103,7 @@ def figures(res):
         "extreme": {n: det(res, n, "extreme") for n in (30, 100)},
         "bands": {n: det(res, n, "bands") for n in (100, 300)},
         "linked": res["linked"],
+        "adaptive": {r["policy"]: r for r in res["adaptive"]},
         "linked_worst": max((r for r in res["linked"] if r["agent"] == "calibrated"), key=lambda r: r["plain_either"]),
         "cluster_cost": max((r for r in res["linked"] if r["agent"] == "too sure"),
                             key=lambda r: r["plain_confidence"] - r["cluster_confidence"]),
@@ -137,7 +139,7 @@ def block_limits(res):
             MIN_N_FOR_VERDICT, ROUGH_N, three(f["text"], "confidence"), three(f["text"], "lean"),
             three(f["mild"], "confidence"), p0(f["half"][30]["lean"]), p0(f["half"][30]["confidence"])),
         "- **Two tests per row, so more than %s of calibrated rows show a flag.** Each test alone stays at or "
-        "under %s by construction; its worst measured row was %s (%s). At least one of the two can fire in up "
+        "under %s when both conditions of the bound hold; its worst measured row was %s (%s). At least one of the two can fire in up "
         "to %s of calibrated rows; in the worst row measured here it fired in %s (%s)." % (
             A, A, p1(f["one"]), where(f["one_row"]), "%g%%" % (200 * ALPHA), p1(f["either"]), where(f["either_row"])),
         "- **Errors that cancel across probability bands are invisible.** An agent too sure above 80%% and not "
@@ -154,6 +156,15 @@ def block_limits(res):
             "fully" if f["linked_worst"]["link"] == "full" else "half", p1(f["linked_worst"]["plain_either"]),
             f["cluster_cost"]["batches"] * f["cluster_cost"]["size"], f["cluster_cost"]["batches"],
             p0(f["cluster_cost"]["cluster_confidence"]), p0(f["cluster_cost"]["plain_confidence"])),
+        "- **Choosing what to forecast in the light of the record breaks the bound.** The %s is proven for "
+        "stated probabilities that do not depend on earlier outcomes. A calibrated agent that changes what it "
+        "takes on after a bad run is flagged more often, even with one look at a size chosen in advance. "
+        "Measured at %d forecasts, on agents that state 5–95%% until their record shows a flag: one that then "
+        "takes only easy tasks (stated 97%%, true 97%%) was flagged by the lean test in %s of logs and by the "
+        "confidence test in %s; one that then states only certain claims (100%%, always true) in %s and %s. "
+        "The tool cannot see this from the log." % (
+            A, f["adaptive"]["easy"]["n"], p1(f["adaptive"]["easy"]["lean"]), p1(f["adaptive"]["easy"]["confidence"]),
+            p1(f["adaptive"]["certain"]["lean"]), p1(f["adaptive"]["certain"]["confidence"])),
         "- **Looking again and again breaks the bound.** The %s holds for one look at a size chosen in advance. "
         "Measured: %s. Decide in advance when to look." % (A, looks_sentence(f)),
         "- **A lean flag next to TOO SURE says nothing about direction.** On an agent built to be too extreme "
@@ -212,6 +223,12 @@ def block_rates(res):
                    p1(r["plain_either"] if r["agent"] == "calibrated" else r["plain_confidence"]),
                    p1(r["cluster_either"] if r["agent"] == "calibrated" else r["cluster_confidence"]))
                   for r in res["linked"]]), "",
+           "**A calibrated agent that chooses its next forecast by its record** (states 5–95%% until its record "
+           "shows a flag, then only \"easy\" tasks stated and true at 97%%, or only \"certain\" claims at 100%%; "
+           "one look at n):".replace("%%", "%"), "",
+           table(["n", "after a flag the agent takes", "logs", "lean", "confidence", "either"],
+                 [(r["n"], r["policy"], r["logs"], p1(r["lean"]), p1(r["confidence"]), p1(r["either"]))
+                  for r in res["adaptive"]]), "",
            "**Looking again and again** (calibrated agents, stated 5–95%; share of logs flagged at least once):", "",
            table(["looked up to n", "every", "logs", "lean flagged at least once", "confidence flagged at least once"],
                  [(r["upto"], "resolution" if r["every"] == 1 else "%d resolutions" % r["every"], r["logs"],
@@ -237,6 +254,11 @@ def block_skill(res):
             "fully" if f["linked_worst"]["link"] == "full" else "half", p1(f["linked_worst"]["plain_either"])),
         "- Read the report at points decided in advance (for example every %d new resolutions), not after every" % ROUGH_N,
         "  resolution. Measured: %s." % looks_sentence(f),
+        "- A flag assumes the agent did not choose what to forecast by looking at its record. If it switched to",
+        "  safer claims after a bad run, say the flag may be an artefact: a calibrated agent doing that was",
+        "  flagged by the confidence test in %s to %s of logs of %d forecasts." % (
+            p1(min(r["confidence"] for r in res["adaptive"])), p1(max(r["confidence"] for r in res["adaptive"])),
+            res["adaptive"][0]["n"]),
         "- If LEANS YES/NO appears together with TOO SURE, say the lean may come from being too sure: on an agent",
         "  built to be too extreme with no lean, the lean test still fired in %s of logs of 30 forecasts." % p0(f["extreme"][30]["lean"]),
     ])

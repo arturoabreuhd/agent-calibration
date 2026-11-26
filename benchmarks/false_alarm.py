@@ -22,7 +22,9 @@ Sections:
    - "bands": too sure above 80% and not sure enough below, by 15 points.
 5. ``linked``: what linked outcomes do to the plain report, and what
    --cluster batch costs in detection.
-6. ``retired``: the tests earlier versions used (benchmarks/retired.py), on
+6. ``adaptive``: a calibrated agent whose next forecast depends on how its
+   record looks so far; the bound on false flags does not cover it.
+7. ``retired``: the tests earlier versions used (benchmarks/retired.py), on
    the same calibrated logs as the current test, to give ATTACKS.md its sizes.
 
 Run:
@@ -72,6 +74,7 @@ LINKED_ROWS = [  # (batches, size, p, link, what): linked outcomes and the tests
     (10, 3, None, "none", "too sure"), (30, 10, None, "none", "too sure"), (100, 3, None, "none", "too sure"),
     (5, 10, 0.10, "full", "calibrated"), (4, 10, 0.30, "full", "calibrated"),
 ]
+ADAPTIVE_ROWS = [(100, "easy"), (100, "certain")]  # (n, what the agent does once its record shows a flag)
 RETIRED_ROWS = [  # (which retired test, setup); the setup reuses the generators above
     ("student_t", (10, 0.05, 0.05)), ("student_t", (10, 0.05, 0.15)), ("student_t", (30, 0.01, 0.10)),
     ("student_t", (30, 0.25, 0.60)),
@@ -237,6 +240,33 @@ def row_linked(i, runs=RUNS):
             "plain_confidence": pct(plain_conf, runs), "cluster_confidence": pct(clustered_conf, runs)}
 
 
+def row_adaptive(i, runs=RUNS):
+    """A calibrated agent, independent outcomes, one look at n chosen in advance, but what the
+    agent forecasts next depends on its record: it states 5-95% until its record so far shows a
+    flag, and from then on only takes easy tasks (stated 97%, true 97%) or only states certain
+    claims (stated 100%, always true). Every forecast is calibrated; the bound still fails."""
+    n, policy = ADAPTIVE_ROWS[i]
+    r = max(200, runs // 10)
+    rng = random.Random(501 + i)
+    a = b = c = 0
+    for _ in range(r):
+        pairs, switched = [], False
+        for k in range(n):
+            if not switched and k >= MIN_N_FOR_VERDICT:
+                lean, conf = flags(pairs)
+                switched = lean or conf
+            if switched:
+                p = 0.97 if policy == "easy" else 1.0
+            else:
+                p = round(rng.uniform(0.05, 0.95), 2)
+            pairs.append((p, 1 if rng.random() < p else 0))
+        lean, conf = flags(pairs)
+        a += lean
+        b += conf
+        c += lean or conf
+    return {"n": n, "policy": policy, "logs": r, "lean": pct(a, r), "confidence": pct(b, r), "either": pct(c, r)}
+
+
 def row_retired(i, runs=RUNS):
     which, setup = RETIRED_ROWS[i]
     if which == "cluster_normal":
@@ -258,7 +288,8 @@ def row_retired(i, runs=RUNS):
 
 SECTIONS = [("false_alarm", row_false_alarm, FALSE_ALARM_ROWS), ("cluster", row_cluster, CLUSTER_ROWS),
             ("looks", row_looks, LOOK_ROWS), ("detection", row_detection, POWER_ROWS),
-            ("retired", row_retired, RETIRED_ROWS), ("linked", row_linked, LINKED_ROWS)]
+            ("retired", row_retired, RETIRED_ROWS), ("linked", row_linked, LINKED_ROWS),
+            ("adaptive", row_adaptive, ADAPTIVE_ROWS)]
 
 
 def run_all(runs=RUNS, progress=None):

@@ -63,6 +63,7 @@ class TestGenerated(unittest.TestCase):
         for name, fn, idx in (("false_alarm", false_alarm.row_false_alarm, (0, 2, 5, 13)),
                               ("linked", false_alarm.row_linked, (0, 6)),
                               ("looks", false_alarm.row_looks, (0,)),
+                              ("adaptive", false_alarm.row_adaptive, (0,)),
                               ("cluster", false_alarm.row_cluster, (2, 8)),
                               ("detection", false_alarm.row_detection, (5,)),
                               ("retired", false_alarm.row_retired, (0, 9))):
@@ -107,6 +108,12 @@ class TestGenerated(unittest.TestCase):
         self.assertIn("showed a confidence flag in %.1f%% of logs of 100 forecasts" % f["bands"][100]["confidence"], readme)
         self.assertIn("the plain report showed at least one flag in %.1f%% of logs" % f["linked_worst"]["plain_either"], readme)
         self.assertGreater(f["cluster_cost"]["plain_confidence"], f["cluster_cost"]["cluster_confidence"])
+        for r in res["adaptive"]:  # the condition the bound needs is stated with its measured size
+            self.assertIn("%.1f%%" % r["confidence"], readme)
+        for doc, words in (("README.md", "do not depend on"), ("AGENTS.md", "do not depend on"),
+                           ("agent_calibration/score.py", "without regard to earlier outcomes")):
+            text = " ".join((ROOT / doc).read_text(encoding="utf-8").split())
+            self.assertIn(words, text, doc)
         worst = max(max(r["lean"], r["confidence"]) for r in res["false_alarm"])
         self.assertEqual(f["one"], worst)
         self.assertLessEqual(worst, 5.0)  # the bound itself, on every measured row
@@ -155,6 +162,7 @@ class TestDocs(unittest.TestCase):
         head = readme[:order[0]]
         self.assertIn("reviewed blind by AI models", head)
         self.assertIn("marked experimental", head)
+        self.assertIn("have not been reviewed blind", head)
         self.assertIn("(ATTACKS.md)", head)
 
 

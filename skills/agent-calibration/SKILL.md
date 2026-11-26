@@ -17,8 +17,8 @@ Run it with the launcher next to this file (needs only `python3` 3.9+):
 <this skill's base directory>/scripts/agent-cal.sh --help
 ```
 
-If `agent-cal --version` prints the same version as the launcher, plain
-`agent-cal` is the same tool. The log is `./agent-calibration.jsonl` unless
+A plain `agent-cal` on the PATH may be another copy; when in doubt use the
+launcher. The log is `./agent-calibration.jsonl` unless
 `--log PATH` (before or after the command name) or `$AGENT_CAL_LOG` says otherwise. When
 subagents work in other folders or worktrees, give everyone the same
 **absolute** path, or each folder gets its own log.
@@ -149,6 +149,9 @@ When you read a report to the user, say:
   5 batches of 10 fully linked forecasts, the plain report showed a flag in 100.0% of logs.
 - Read the report at points decided in advance (for example every 30 new resolutions), not after every
   resolution. Measured: looking every resolution up to 50 forecasts, the lean test fired at least once in 13% of calibrated logs and the confidence test in 13%; looking every resolution up to 100 forecasts, the lean test fired at least once in 17% of calibrated logs and the confidence test in 21%; looking every 10 resolutions up to 300 forecasts, the lean test fired at least once in 20% of calibrated logs and the confidence test in 23%.
+- A flag assumes the agent did not choose what to forecast by looking at its record. If it switched to
+  safer claims after a bad run, say the flag may be an artefact: a calibrated agent doing that was
+  flagged by the confidence test in 6.2% to 14.4% of logs of 100 forecasts.
 - If LEANS YES/NO appears together with TOO SURE, say the lean may come from being too sure: on an agent
   built to be too extreme with no lean, the lean test still fired in 18% of logs of 30 forecasts.
 <!-- /gen:skill -->

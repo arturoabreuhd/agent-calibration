@@ -9,8 +9,11 @@ right, the number of claims that came true, K, would follow a
 Poisson-binomial distribution with those probabilities. The two-sided
 p-value is twice the smaller tail of that exact distribution (capped at 1);
 the verdict needs p < 0.05. Because K is discrete the test is conservative:
-its false-alarm rate is at most 5% at any n, and below 5% for small logs
-(``benchmarks/false_alarm.py`` measures it). Negligible tail mass (under
+for a set of stated probabilities fixed without regard to earlier outcomes,
+and independent outcomes, its false-alarm rate is at most 5% at any n
+(``benchmarks/false_alarm.py`` measures it). If the agent chooses what to
+forecast next in the light of its record, that bound no longer holds (the
+``adaptive`` rows of the benchmark). Negligible tail mass (under
 1e-17 per step) is trimmed for speed.
 
 With clusters (``--cluster``), forecasts in one cluster may be correlated in

@@ -187,8 +187,9 @@ def markdown(rep: dict) -> str:
         out.append("Fewer than %d resolved forecasts: treat every number here as rough." % ROUGH_N)
         out.append("")
     if o["n"] >= MIN_N_FOR_VERDICT:
-        out.append("Each row is tested twice (lean and confidence). With independent forecasts each test flags "
-                   "a calibrated row at most %.0f%% of the time, by construction. The two together flag more, "
+        out.append("Each row is tested twice (lean and confidence). With independent outcomes, and forecasts "
+                   "that were not chosen in the light of earlier outcomes, each test flags a calibrated row "
+                   "at most %.0f%% of the time. The two together flag more, "
                    "up to %.0f%% of calibrated rows; in the worst row measured here, %.1f%% of calibrated logs "
                    "showed at least one flag."
                    % (100 * ALPHA, 200 * ALPHA, measured.WORST_EITHER))
@@ -238,7 +239,9 @@ def markdown(rep: dict) -> str:
             "depend on wording.",
             "- **%s**: the test did not fire. It is not a finding of calibration; read the reliability table."
             % NO_FLAG,
-            "- The tests assume forecasts whose outcomes are not linked. Linked outcomes (the same question "
-            "asked twice, several results of one run) make flags easier to get than the stated rate.",
+            "- The tests assume forecasts whose outcomes are not linked, and an agent that did not choose "
+            "what to forecast next by looking at how its record stood. Linked outcomes (the same question "
+            "asked twice, several results of one run), and switching to safer claims after a bad run, make "
+            "flags easier to get than the stated rate.",
             ""]
     return "\n".join(out) + "\n"

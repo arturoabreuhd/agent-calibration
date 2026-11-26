@@ -1,4 +1,22 @@
 {
+ "adaptive": [
+  {
+   "confidence": 6.2,
+   "either": 11.4,
+   "lean": 5.4,
+   "logs": 500,
+   "n": 100,
+   "policy": "easy"
+  },
+  {
+   "confidence": 14.4,
+   "either": 32.6,
+   "lean": 18.2,
+   "logs": 500,
+   "n": 100,
+   "policy": "certain"
+  }
+ ],
  "alpha": 0.05,
  "cluster": [
   {

@@ -2,13 +2,13 @@
 
 This file is written by `tools/docs.py` from `tools/attacks.py` and `benchmarks/results.json`; a test fails if it is edited by hand or if a test named here does not exist.
 
-`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and their findings are answered in the same version. Rounds 3 and 4 found three blocking defects, all in `capture`, `salvage` and in sentences wider than the code; after round 4 those commands were marked experimental and the sentences about the core were cut down to what a generated test walks. No human statistician has audited it.
+`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and their findings are answered in the same version. Rounds 3 and 4 found three blocking defects, all in `capture`, `salvage` and in sentences wider than the code; after round 4 those commands were marked experimental and the sentences about the core were cut down to what a generated test walks. Round 5 (reviewer E) then found three more: one in the core (A60, a race introduced by a fix of round 4), one in `salvage` (A61) and one in the statistics (A59, a condition the bound needs and the documents did not state). The answers to round 5 have not been reviewed blind. No human statistician has audited it.
 
 The findings that could change an answer are listed, with what happens today; small ones are grouped. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so a setup that appears in two tables has two slightly different figures. Descriptions of what a review did are in words, not figures.
 
 Status: **fixed** is used only for the core (`add`, `resolve`, `correct`, `report`, `verify`, `list`, `head`): the reproduction the review gave no longer works and the tests named check it. **known limit, experimental feature** is used for everything about `capture`, `salvage`, `import` and `--cluster`: the entry says what happens today in the cases its tests cover, and nothing more is promised, because each fix there was reopened by a variation in the next review. **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
 
-Totals: 23 fixed, 12 declared limit, 22 known limit, experimental feature, 1 open.
+Totals: 25 fixed, 14 declared limit, 23 known limit, experimental feature, 1 open.
 
 ## A01 · Calibrated agents were flagged as overconfident
 
@@ -473,3 +473,43 @@ Totals: 23 fixed, 12 declared limit, 22 known limit, experimental feature, 1 ope
 - **Today (declared limit):** Unchanged in substance. The README now says exactly what each test checks and what only the long manual command checks; a row of every section of the benchmark is rerun by the test.
 - **Measured size:** not a rate.
 - **Tests:** `test_results_file_matches_a_fresh_run_of_sampled_rows`
+
+## A59 · The bound on false flags fails when the agent chooses its next forecast by its record
+
+- **Found by:** round 5, E (blocking)
+- **Attack:** The documents said each test flags a calibrated agent at most once in twenty "by construction", given independent outcomes and one look. A calibrated agent that, after a bad run, takes only easy tasks or states only certain claims is flagged more often: its stated probabilities then depend on earlier outcomes, and the test's distribution no longer applies.
+- **Today (declared limit):** The test is unchanged. Every statement of the bound now carries both conditions (independent outcomes; stated probabilities that do not depend on earlier outcomes), the report says so, and the benchmark measures the failure. The tool cannot detect it from a log.
+- **Measured size:** 100 forecasts, after a flag the agent takes only easy tasks: lean 5.4%, confidence 6.2%, either 11.4%; 100 forecasts, after a flag the agent takes only certain claims: lean 18.2%, confidence 14.4%, either 32.6% of calibrated logs flagged, one look.
+- **Tests:** `test_known_limits_carry_their_measured_size`, `test_exact_size_of_both_tests_never_exceeds_the_rate`
+
+## A60 · Writers racing to create a new log could lose a forecast that `add` had reported as recorded
+
+- **Found by:** round 5, E (blocking)
+- **Attack:** A refused first write removed the empty log file after releasing the lock; another writer that already held the file wrote its line into a removed file, printed an id and exited zero. The cleanup had been added one round earlier (A55).
+- **Today (fixed):** No code path removes the log file. A refused first write leaves an empty file, and the README says so. A test starts refused and accepted writers together on new logs and checks that every id printed is in the log.
+- **Measured size:** not a rate.
+- **Tests:** `test_writers_racing_on_a_new_log_lose_nothing`, `test_a_refused_first_write_never_removes_the_log_file`, `test_the_log_only_grows`
+
+## A61 · `salvage` dropped intact outcome lines and reported that it had left out none
+
+- **Found by:** round 5, E (blocking)
+- **Attack:** Two copies of a log joined (one forecast resolved twice), or an outcome placed above its forecast: the extra or early line was not carried over, the count printed zero and the exit code was zero.
+- **Today, in the cases its tests cover (known limit, experimental feature):** `salvage` counts every intact line it does not use and exits with a non-zero code when there is one. The outcome on such a line is still not carried over.
+- **Measured size:** not a rate.
+- **Tests:** `test_salvage_counts_intact_lines_it_does_not_use`
+
+## A62 · The JSON report of a broken log carried no warning
+
+- **Found by:** round 5, E
+- **Attack:** `report --json` on a log that fails `verify` gave numbers from the readable part with only a list of problems among its keys.
+- **Today (fixed):** The JSON has a `warning` field that says so.
+- **Measured size:** not a rate.
+- **Tests:** `test_json_report_of_a_broken_log_carries_a_warning`
+
+## A63 · Smaller findings of round 5
+
+- **Found by:** round 5, E
+- **Attack:** Blank lines inserted in a log pass `verify`; a forecast with no batch counts as its own cluster, so "ten batches" was loosely worded; `capture` records a FORECAST line inside an HTML comment; a log path that is a device file stores nothing.
+- **Today (declared limit):** The first three are now stated in the README. The last is unchanged.
+- **Measured size:** not a rate.
+- **Tests:** none.

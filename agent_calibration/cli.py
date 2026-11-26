@@ -122,6 +122,9 @@ def cmd_report(args):
     by = args.by or ["agent", "model"]
     rep = build(log, by=by, cluster=args.cluster, bins=args.bins, live_only=args.live_only)
     rep["verify_problems"] = problems
+    rep["warning"] = ("The log failed verification (%d problems): only its readable part was used, so "
+                      "forecasts may be missing and these numbers may not be trustworthy." % len(problems)
+                      ) if problems else None
     if args.cluster:
         _experimental("report --cluster", "It removes most true flags as well as false ones.")
     if args.json:
@@ -161,15 +164,17 @@ def cmd_salvage(args):
     print("copied %d forecast(s) (%d still open) from %s into %s, marked source=import, with new ids. "
           "%s is left as it was." % (len(written), n_open, old.path, new.path, old.path))
     print("Left out: %d line(s) that are not readable JSON, %d line(s) that do not match their own hash "
-          "(edited after they were written), %d malformed line(s), %d outcome line(s) whose forecast was "
-          "left out. %d outcome(s) were kept without their time, which was earlier than the forecast's."
-          % (left["unreadable"], left["hash"], left["malformed"], left["orphan"], left["times"]))
-    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"]:
+          "(edited after they were written), %d malformed line(s), %d outcome line(s) with no forecast "
+          "before them, %d intact line(s) that conflict with an earlier line or come out of order (a second "
+          "outcome for one forecast, a repeated forecast). %d outcome(s) were kept without their time, which "
+          "was earlier than the forecast's."
+          % (left["unreadable"], left["hash"], left["malformed"], left["orphan"], left["unused"], left["times"]))
+    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"] or left["unused"]:
         print("WARNING: lines were left out, so forecasts or outcomes may be missing from %s. Compare "
               "'agent-cal list' on it with what you expect before resolving or reporting." % new.path)
     print("salvage cannot tell whether lines were deleted from %s, or edited and re-hashed; corrections "
           "are applied but no longer counted in the new log's report." % old.path)
-    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"]:
+    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"] or left["unused"]:
         return 3  # the new log was written, but it is not a complete copy
     return 0
 
