@@ -2,13 +2,13 @@
 
 This file is written by `tools/docs.py` from `tools/attacks.py` and `benchmarks/results.json`; a test fails if it is edited by hand or if a test named here does not exist.
 
-`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); round 3 looked at 0.4.0. No human statistician has audited it.
+`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); round 3 (one reviewer, C) looked at the first commit of 0.4.0, and its findings are fixed or declared in the same version. No human statistician has audited it.
 
-Every finding that could change an answer is listed, with what happens today. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 2,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here.
+Every finding that could change an answer is listed, with what happens today. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so a setup that appears in two tables has two slightly different figures. Descriptions of what a review did are in words, not figures.
 
 Status: **fixed** (the attack no longer works), **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
 
-Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
+Totals: 30 fixed, 10 declared limit, 5 experimental, 1 open.
 
 ## A01 · Calibrated agents were flagged as overconfident
 
@@ -101,7 +101,7 @@ Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
 ## A12 · `capture` skipped forecasts written as list items, headings or table cells
 
 - **Found by:** round 1, B
-- **Attack:** Seven of eight FORECAST lines in ordinary model formatting were dropped with exit code 0.
+- **Attack:** Most FORECAST lines in ordinary model formatting were dropped, with a zero exit code.
 - **Today (fixed):** Those shapes are read. Any line that looks like an attempt and cannot be read stops the capture with the line listed, and nothing is recorded.
 - **Measured size:** not a rate.
 - **Tests:** `test_formats`, `test_unreadable_forecast_lines_are_reported`
@@ -182,9 +182,9 @@ Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
 
 - **Found by:** round 2, A and B
 - **Attack:** A partial last line (full disk, crash) made every command exit with a parse error.
-- **Today (fixed):** `report`, `list` and `head` read up to the first unreadable line and say so; `verify` lists the problem; writes stay refused; `salvage` copies the readable forecasts to a new log.
+- **Today (fixed):** `report` and `list` read up to the first unreadable line and say so; `verify` lists the problem; `head` and every write are refused; `salvage` copies the readable forecasts to a new log. (Round 3 found that `list` and `head` did not say so: A36.)
 - **Measured size:** not a rate.
-- **Tests:** `test_torn_line_keeps_the_readable_prefix`, `test_salvage_copies_the_readable_part_into_a_new_log`, `test_writes_refused_on_a_broken_log`
+- **Tests:** `test_torn_line_keeps_the_readable_prefix`, `test_salvage_copies_the_readable_part_into_a_new_log`, `test_writes_refused_on_a_broken_log`, `test_list_and_head_say_when_the_log_was_cut`
 
 ## A23 · Every report printed a literal `%%`
 
@@ -231,7 +231,7 @@ Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
 - **Found by:** round 2, A and B
 - **Attack:** Each row gets two tests; readers act on any flag.
 - **Today (declared limit):** Unchanged, printed in every report with the worst measured row.
-- **Measured size:** Worst measured row (300 forecasts stated at 5–95%): 8.4% of calibrated logs showed at least one flag; one test alone, worst row 4.4%.
+- **Measured size:** Worst measured row (300 forecasts stated at 5–95%): 8.4% of calibrated logs showed at least one flag; one test alone, worst row 5.0%.
 - **Tests:** `test_report_states_power_and_never_says_calibrated`
 
 ## A29 · A 100% forecast that failed was not called out
@@ -262,9 +262,9 @@ Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
 
 - **Found by:** round 2, B
 - **Attack:** An agent too sure above 80% and not sure enough below it is flagged about as often as a calibrated one.
-- **Today (declared limit):** Unchanged and declared under "What it is not". Its size is not measured in this repository.
-- **Measured size:** not a rate.
-- **Tests:** none.
+- **Today (declared limit):** Unchanged and declared under "What it is not" and Known limits, with its size.
+- **Measured size:** Such an agent (15 points each way) showed a confidence flag in 6.5% of logs of 100 forecasts and 6.4% of logs of 300.
+- **Tests:** `test_known_limits_carry_their_measured_size`
 
 ## A33 · `verify` never read the format number
 
@@ -289,3 +289,91 @@ Totals: 23 fixed, 7 declared limit, 4 experimental, 1 open.
 - **Today (declared limit):** Each is stated in the README under "What it is not" or "Known limits". Open forecasts past their due date are counted in every report.
 - **Measured size:** not a rate.
 - **Tests:** `test_void_and_open_not_scored_and_past_due_warned`
+
+## A36 · `list` and `head` did not say that the log was cut
+
+- **Found by:** round 3, C (blocking)
+- **Attack:** On a log with an unreadable line, `list --open` showed the forecasts before it with no warning, and `head` printed a SEQ:HASH of that prefix with the advice to save it. This file said both "say so"; the test checked only `report`.
+- **Today (fixed):** `list` prints a warning on standard error naming the first problem; `head` refuses.
+- **Measured size:** not a rate.
+- **Tests:** `test_list_and_head_say_when_the_log_was_cut`
+
+## A37 · A forecast restated in a reply's summary was recorded twice
+
+- **Found by:** round 3, C
+- **Attack:** `capture` recorded each copy; the copies are fully linked and double n.
+- **Today (fixed):** The same agent, claim and probability twice in one capture stops it with nothing recorded, unless `--again`.
+- **Measured size:** not a rate.
+- **Tests:** `test_a_forecast_repeated_inside_one_reply_is_refused`
+
+## A38 · A claim that wrapped onto a second line was cut
+
+- **Found by:** round 3, C
+- **Attack:** `capture` read physical lines, so a hard-wrapped claim lost its end; a Unicode line separator inside a claim cut it too.
+- **Today (fixed):** A recorded line followed by an indented line that is not a new list item stops the capture. Only a newline ends a line; other separators inside a claim are refused. A continuation line that is not indented is still not seen.
+- **Measured size:** not a rate.
+- **Tests:** `test_wrapped_or_split_claims_are_refused`
+
+## A39 · "Forecasting: 60% | b" was skipped next to a valid line
+
+- **Found by:** round 3, C
+- **Attack:** The README said any line that looks like an attempt stops the capture; only the words forecast and forecasts did. A word written with a look-alike or invisible character is also skipped.
+- **Today (fixed):** Any word starting with "forecast" counts. Look-alike and invisible characters are not detected; the README says so.
+- **Measured size:** not a rate.
+- **Tests:** `test_other_spellings_of_the_word_stop_the_capture`
+
+## A40 · `salvage` carried hand-edited lines into a log that then verified
+
+- **Found by:** round 3, C
+- **Attack:** An outcome edited by hand failed `verify`; after `salvage` the edited outcome was scored in a new log whose chain was intact.
+- **Today (fixed):** `salvage` leaves out every line that does not match its own hash and says how many. It still cannot see deleted lines or lines edited and re-hashed, and says that too.
+- **Measured size:** not a rate.
+- **Tests:** `test_salvage_leaves_out_lines_that_fail_their_own_hash`
+
+## A41 · Re-importing a file with a changed outcome kept the old one silently
+
+- **Found by:** round 3, C
+- **Attack:** The row was counted as already in the log, with nothing to show the outcomes differed.
+- **Today (experimental):** Nothing is changed, and a warning lists the ids whose outcome differs and points to `correct`. Import is experimental.
+- **Measured size:** not a rate.
+- **Tests:** `test_reimport_with_a_changed_outcome_is_reported`
+
+## A42 · A closed pipe still printed an exception
+
+- **Found by:** round 3, C
+- **Attack:** `agent-cal list | true` printed "Exception ignored ... BrokenPipeError" and exited non-zero, though this file listed it as fixed.
+- **Today (fixed):** Output is flushed inside the error handler; the command is silent and exits zero.
+- **Measured size:** not a rate.
+- **Tests:** `test_closed_pipe_is_quiet`, `test_bad_bytes_on_stdin_and_broken_pipe`
+
+## A43 · Edges of the Python interface and of the seal import
+
+- **Found by:** round 3, C
+- **Attack:** A tag passed as one string became one tag per letter; `resolve(id, True)` raised an AttributeError; a sealbook probability written as a bare 1 was read as certainty.
+- **Today (fixed):** One string is one tag; a non-text outcome is a clear error; a bare whole number is refused in a sealbook as everywhere else.
+- **Measured size:** not a rate.
+- **Tests:** `test_api_edges`
+
+## A44 · The worst measured row understated how often a calibrated row shows a flag
+
+- **Found by:** round 3, C
+- **Attack:** Every report printed only the worst measured figure; with forecasts at two opposite values in equal shares the two tests are nearly independent and the share approaches twice one test's rate.
+- **Today (declared limit):** The report and the README give the ceiling (twice the rate of one test) next to the worst measured row, and the benchmark has rows of that shape.
+- **Measured size:** 300 forecasts at 10% or 90%: 7.0%; 1000 forecasts at 10% or 90%: 7.4% of calibrated logs with at least one flag; worst row of the table 8.4%.
+- **Tests:** `test_report_states_power_and_never_says_calibrated`
+
+## A45 · Linked outcomes and `--cluster`: sizes were missing
+
+- **Found by:** round 3, C
+- **Attack:** The README said linked outcomes break the bound and that the power of `--cluster` was not measured, without a size for either.
+- **Today (declared limit):** Both are measured and printed: in the README, and the cost of `--cluster` in its own banner.
+- **Measured size:** calibrated agent, 10 × 3 linked full: plain 30.2%, with --cluster 0.9%; calibrated agent, 30 × 10 linked half: plain 27.1%, with --cluster 0.0%; calibrated agent, 30 × 10 linked full: plain 56.8%, with --cluster 2.6%; too sure agent, 10 × 3 independent: plain 19.6%, with --cluster 3.1%; too sure agent, 30 × 10 independent: plain 95.1%, with --cluster 8.1%; too sure agent, 100 × 3 independent: plain 94.7%, with --cluster 74.3% (calibrated: any flag; too sure: confidence flag).
+- **Tests:** `test_known_limits_carry_their_measured_size`, `test_cluster_never_adds_a_flag`
+
+## A46 · Reports on very large logs are slow
+
+- **Found by:** round 3, C
+- **Attack:** The exact distribution is quadratic in the number of forecasts; a report on tens of thousands of forecasts takes a long time, and every write re-reads the log.
+- **Today (declared limit):** Unchanged; the README says so under Known limits. No timing is quoted because it depends on the machine.
+- **Measured size:** not a rate.
+- **Tests:** none.

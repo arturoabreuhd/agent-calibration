@@ -31,8 +31,9 @@ _HEDGED = re.compile(r"\bFORECAST\b[^|0-9]*[<>\u2264\u2265~\u2248\u00b1+\-\u2212
 _WORD = re.compile(r"\bforecast\b", re.IGNORECASE)
 # Any spelling of the word next to a digit and a "|" looks like an attempt at
 # a forecast line ("FORECASTS: 30% | x", "My forecast: 30% | x").
-_ATTEMPT = re.compile(r"(?<![A-Za-z])forecasts?(?![A-Za-z])", re.IGNORECASE)
-_LABEL = re.compile(r"(?<![A-Za-z])forecasts?[*_`]*\s*[:=]", re.IGNORECASE)  # "Forecast: ..." used as a label
+_ATTEMPT = re.compile(r"(?<![A-Za-z])forecast[a-z]*", re.IGNORECASE)  # forecast, forecasts, forecasting...
+_LABEL = re.compile(r"(?<![A-Za-z])forecast[a-z]*[*_`]*\s*[:=]", re.IGNORECASE)  # "Forecast: ..." used as a label
+_STARTS_ITEM = re.compile(r"^\s*([-*+>|#\u2022]|\d+[.)]|`{3})")  # a new list item, quote, table row, heading or fence
 _CAPS = re.compile(r"(?<![A-Za-z])FORECAST(?![A-Za-z])")
 _TRAIL = re.compile(r"[\s|`*_]+$")
 
@@ -41,13 +42,17 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
     """Find ``FORECAST: <probability> | <claim>`` lines in a block of text.
 
     A line is a candidate if it contains the word FORECAST in capitals, starts
-    with "forecast:" in any case (after list markers or quotes), or holds the
-    word forecast(s) in any case together with a digit and either a "|" or a
-    ":" or "=" right after the word.
+    with "forecast:" in any case (after list markers or quotes), or holds a
+    word that starts with "forecast" in any case together with a digit and
+    either a "|" or a ":" or "=" right after the word. Lines end at "\n" only.
+    A recorded line followed by an indented line that is not a new item is
+    refused, since the claim probably wraps.
     Returns (forecasts, problems). Each problem is (line number, line, why):
     a candidate that could not be read is never dropped silently."""
     found, problems = [], []
-    for n, line in enumerate(text.splitlines(), 1):
+    # Only "\n" ends a line; any other separator inside a claim is refused later as a control character.
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in text.split("\n")]
+    for n, line in enumerate(lines, 1):
         attempt = (_ATTEMPT.search(line) and re.search(r"[0-9]", line)
                    and ("|" in line or _LABEL.search(line)))
         if not (_CAPS.search(line) or _LOOSE.match(line) or attempt):
@@ -76,6 +81,11 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
         if not claim:
             problems.append((n, line.strip(), "the claim after | is empty"))
             continue
+        nxt = lines[n] if n < len(lines) else ""
+        if nxt[:1] in (" ", "\t") and nxt.strip() and not _STARTS_ITEM.match(nxt) and not _ATTEMPT.search(nxt):
+            problems.append((n, line.strip(), "the claim seems to continue on the next line; keep each "
+                                              "forecast on one line"))
+            continue
         found.append({"probability": p, "text": claim, "line": n})
     return found, problems
 
@@ -85,7 +95,7 @@ def _import_key(agent, said_at, text, probability) -> tuple:
 
 
 def _existing_imports(log: Log) -> dict:
-    """key -> list of [forecast id, resolved?] for forecasts already imported."""
+    """key -> list of [forecast id, current outcome or None] for forecasts already imported."""
     if not log.path.exists():
         return {}
     out: dict = {}
@@ -93,7 +103,7 @@ def _existing_imports(log: Log) -> dict:
         f = rec["forecast"]
         if f.get("source") == "import":
             k = _import_key(f.get("agent"), f.get("said_at"), f.get("text"), f.get("probability"))
-            out.setdefault(k, []).append([fid, rec["resolution"] is not None])
+            out.setdefault(k, []).append([fid, rec["resolution"]["outcome"] if rec["resolution"] else None])
     return out
 
 
@@ -102,7 +112,7 @@ def _plan(log: Log, pairs):
     rows already in the log. Rows are matched to existing forecasts one to one,
     so a file with two identical rows matches two existing forecasts."""
     existing = _existing_imports(log)
-    new, outcomes, already = [], [], 0
+    new, outcomes, already, conflicts = [], [], 0, []
     for f, r in pairs:
         k = _import_key(f["agent"].strip(), iso(parse_iso(f["at"])), f["text"],
                         parse_probability(f["probability"]))
@@ -110,12 +120,14 @@ def _plan(log: Log, pairs):
         if not slots:
             new.append((f, r))
             continue
-        fid, resolved = slots.pop(0)
-        if r is not None and not resolved:
+        fid, outcome = slots.pop(0)
+        if r is not None and outcome is None:
             outcomes.append((fid, r))
         else:
             already += 1
-    return new, outcomes, already
+            if r is not None and str(r.get("outcome") or "").strip().lower() != outcome:
+                conflicts.append(fid)  # the file now says something else; nothing is changed
+    return new, outcomes, already, conflicts
 
 
 CSV_REQUIRED = ("agent", "probability", "text", "outcome", "said_at")
@@ -180,9 +192,9 @@ def _write(log: Log, pairs, label: str, dry_run: bool) -> dict:
         # Validate every row (raises LogError naming the problem) before anything is written.
         for f, _ in pairs:
             log._forecast_entry(**f)
-        new, outcomes, already = _plan(log, pairs)
+        new, outcomes, already, conflicts = _plan(log, pairs)
         res = {"imported": len(new), "resolved_existing": len(outcomes), "already_in_log": already,
-               "dry_run": dry_run}
+               "conflicts": conflicts, "dry_run": dry_run}
         if not dry_run and (new or outcomes):
             log.write_pairs(new, outcomes)
     except LogError as exc:
@@ -242,7 +254,7 @@ def import_seal(log: Log, sealbook, dry_run: bool = False) -> dict:
             tags = [tags]
         if not isinstance(tags, list):
             raise LogError("claim %s has tags of type %s. Nothing was imported." % (cid, type(tags).__name__))
-        f = dict(probability=float(prob) if isinstance(prob, (int, float)) and not isinstance(prob, bool) else prob,
+        f = dict(probability=prob,  # a bare 0 or 1 is refused like anywhere else
                  text=claim.get("text", ""), agent=claim.get("author") or "seal", model=None,
                  due=claim.get("due"), tags=tags, batch=None, source="import", at=s["at"])
         pairs.append((f, {"outcome": r.get("outcome"), "note": "from seal %s" % cid, "at": r.get("at")}))

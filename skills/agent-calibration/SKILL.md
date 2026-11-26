@@ -140,7 +140,9 @@ When you read a report to the user, say:
   two tests did not fire, and give the power the report prints: against a textbook too-sure agent the
   confidence test fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300.
 - A calibrated row shows at least one of the two flags more often than 5%, because it is tested twice:
-  8.4% of calibrated logs in the worst measured row.
+  up to 10%; 8.4% of calibrated logs in the worst row measured.
+- When a flagged row is mostly linked forecasts, say the flag may be an artefact: on calibrated agents with
+  30 batches of 10 fully linked forecasts, the plain report showed a flag in 56.8% of logs.
 - Read the report at points decided in advance (for example every 30 new resolutions), not after every
   resolution. Measured: looking every resolution up to 50 forecasts, the lean test fired at least once in 13% of calibrated logs and the confidence test in 13%; looking every resolution up to 100 forecasts, the lean test fired at least once in 17% of calibrated logs and the confidence test in 21%; looking every 10 resolutions up to 300 forecasts, the lean test fired at least once in 20% of calibrated logs and the confidence test in 23%.
 - If LEANS YES/NO appears together with TOO SURE, say the lean may come from being too sure: on an agent

@@ -57,9 +57,10 @@ Every change keeps `./check.sh` at PASS. A behaviour change comes with a test.
   `test_false_alarm_rate_is_at_most_5_percent` passing and reruns the benchmark.
 - **`--cluster` and `import` are experimental** and say so in their output. `--cluster` never adds a
   flag (`test_cluster_never_adds_a_flag`).
-- **Void is never scored. Open past-due forecasts are always reported.**
+- **Void is never scored. Open past-due forecasts are reported** (with `--live-only`, imported ones are left out of everything).
 - **Imported forecasts stay marked `source=import`; importing twice adds nothing.**
-- **`capture` never skips a line that looks like a forecast and records only point probabilities**
+- **`capture` never skips a line that holds a word starting with "forecast", a digit, and a `|` or a
+  colon after the word, and records only point probabilities**
   (`test_capture_records_only_what_the_line_states`).
 - **A forecast identical to one still open is refused unless `--again`.**
 - **No network, no telemetry, no runtime dependencies.**

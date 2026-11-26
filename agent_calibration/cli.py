@@ -1,5 +1,7 @@
 """agent-cal: log the probabilities your AI agents give before the outcome,
-resolve them later, and measure how calibrated each agent and model is."""
+resolve them later, and see how often each agent's and model's claims came
+true against what was said. It can flag miscalibration; it never certifies
+calibration."""
 from __future__ import annotations
 
 import argparse
@@ -18,6 +20,11 @@ def _log(args) -> Log:
     return Log(args.log or default_path())
 
 
+def _said(p) -> str:
+    """The probability as stored, never rounded for display (0.4% is not shown as 0%)."""
+    return "%g%%" % round(100 * p, 4)
+
+
 def cmd_add(args):
     log = _log(args)
     e = log.add(args.probability, args.text, agent=args.agent, model=args.model, due=args.due,
@@ -28,7 +35,7 @@ def cmd_add(args):
     elif args.json:
         print(json.dumps({"id": e["id"], "at": e["at"], "probability": e["probability"]}))
     else:
-        print("%s  %s said %.0f%%: %s" % (e["id"], e["agent"], 100 * e["probability"], e["text"]))
+        print("%s  %s said %s: %s" % (e["id"], e["agent"], _said(e["probability"]), e["text"]))
         print("Resolve it once the outcome is known:  agent-cal resolve %s yes|no|void" % e["id"])
 
 
@@ -48,7 +55,7 @@ def cmd_capture(args):
                                  model=args.model, due=args.due, tags=args.tag or [], batch=args.batch)
                             for f in found], allow_repeat=args.again)
     for e in written:
-        print("%s  %s said %.0f%%: %s" % (e["id"], e["agent"], 100 * e["probability"], e["text"]))
+        print("%s  %s said %s: %s" % (e["id"], e["agent"], _said(e["probability"]), e["text"]))
     print("%d forecast(s) recorded from %s." % (len(written), where))
 
 
@@ -68,8 +75,18 @@ def cmd_resolve(args):
     print("%s resolved: %s" % (e["id"], e["outcome"]))
 
 
+def _warn_if_broken(log) -> list:
+    problems = log.verify()
+    if problems:
+        print("agent-cal: WARNING: %s fails verification (%d problem(s); first: %s). Only its readable part is "
+              "used below, so forecasts may be missing. Run 'agent-cal verify'."
+              % (log.path, len(problems), problems[0]), file=sys.stderr)
+    return problems
+
+
 def cmd_list(args):
     log = _log(args)
+    _warn_if_broken(log)
     rows = []
     for fid, rec in log.state().items():
         f, r = rec["forecast"], rec["resolution"]
@@ -85,8 +102,8 @@ def cmd_list(args):
         print("no %sforecasts in %s" % ("open " if args.open else "", log.path))
         return
     for r in rows:
-        print("%s  %s  %-14s %4.0f%%  %-5s  %s" % (r["id"], r["at"][:10], (r["agent"] or "")[:14],
-                                                   100 * r["probability"], r["outcome"] or "open", r["text"]))
+        print("%s  %s  %-14s %5s  %-5s  %s" % (r["id"], r["at"][:10], (r["agent"] or "")[:14],
+                                               _said(r["probability"]), r["outcome"] or "open", r["text"]))
 
 
 def cmd_report(args):
@@ -118,7 +135,7 @@ def cmd_correct(args):
 
 def cmd_salvage(args):
     old = _log(args)
-    pairs = old.salvage_pairs()
+    pairs, left_out = old.salvage_pairs()
     if not pairs:
         raise LogError("no readable forecasts in %s" % old.path)
     new = Log(args.to)
@@ -130,10 +147,19 @@ def cmd_salvage(args):
     n_open = sum(1 for _, r in pairs if r is None)
     print("copied %d forecast(s) (%d still open) from the readable part of %s into %s, marked "
           "source=import. %s is left as it was." % (len(written), n_open, old.path, new.path, old.path))
+    if left_out:
+        print("%d line(s) did not match their own hash (edited after they were written) and were left out, "
+              "with any outcome recorded for them." % left_out)
+    print("salvage cannot tell whether lines were deleted from %s, or edited and re-hashed." % old.path)
 
 
 def cmd_head(args):
-    print(_log(args).head())
+    log = _log(args)
+    problems = log.verify()
+    if problems:
+        raise LogError("%s fails verification (%s), so it has no head worth saving. Run 'agent-cal verify'."
+                       % (log.path, problems[0]))
+    print(log.head())
     print("Save this somewhere the log's writers cannot change (a message, a commit, a seal). "
           "Later, 'agent-cal verify --head SEQ:HASH' fails if lines were cut or the log was rewritten.",
           file=sys.stderr)
@@ -168,6 +194,10 @@ def cmd_import(args):
               "would import" if args.dry_run else "imported", res["imported"],
               "" if args.dry_run else " into %s, marked source=import" % log.path,
               "would record" if args.dry_run else "recorded", res["resolved_existing"], res["already_in_log"]))
+    if res["conflicts"]:
+        print("WARNING: %d of those row(s) carry an outcome different from the one in the log. Nothing was "
+              "changed for them; if the file is right, use 'agent-cal correct ID OUTCOME --note WHY'. Ids: %s"
+              % (len(res["conflicts"]), ", ".join(res["conflicts"])))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -267,14 +297,15 @@ def main(argv=None) -> int:
         return 2
     try:
         rc = args.fn(args)
+        sys.stdout.flush()  # a closed pipe shows up here, not at interpreter shutdown
     except LogError as exc:
         print("agent-cal: error: %s" % exc, file=sys.stderr)
         return 1
-    except BrokenPipeError:  # e.g. piped into head
+    except BrokenPipeError:  # e.g. piped into head: the reader has what it wanted
         try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
             sys.stdout = open(os.devnull, "w")
-        except OSError:
-            pass
         return 0
     except OSError as exc:  # unreadable log, missing folder for --out, full disk...
         print("agent-cal: error: %s: %s" % (exc.strerror or exc.__class__.__name__,

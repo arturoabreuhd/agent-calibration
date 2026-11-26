@@ -4,7 +4,7 @@
     "name": "arturoabreuhd"
   },
   "metadata": {
-    "description": "agent-calibration: measure how calibrated your AI agents' probabilities are."
+    "description": "agent-calibration: log the probabilities your AI agents give and test them against what happened."
   },
   "plugins": [
     {

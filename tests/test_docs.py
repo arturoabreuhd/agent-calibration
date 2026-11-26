@@ -60,7 +60,8 @@ class TestGenerated(unittest.TestCase):
                          docs.RESULTS.read_text(encoding="utf-8"))
         for name, fn, rows in false_alarm.SECTIONS:
             self.assertEqual(len(res[name]), len(rows), name)
-        for name, fn, idx in (("false_alarm", false_alarm.row_false_alarm, (0, 2, 5)),
+        for name, fn, idx in (("false_alarm", false_alarm.row_false_alarm, (0, 2, 5, 13)),
+                              ("linked", false_alarm.row_linked, (0,)),
                               ("cluster", false_alarm.row_cluster, (2, 8)),
                               ("detection", false_alarm.row_detection, (5,)),
                               ("retired", false_alarm.row_retired, (0, 9))):
@@ -101,7 +102,10 @@ class TestGenerated(unittest.TestCase):
         for r in res["looks"]:
             self.assertIn("up to %d forecasts, the lean test fired at least once in %.0f%%" % (r["upto"], r["lean"]), readme)
         f = docs.figures(res)
-        self.assertIn("%.1f%% of calibrated logs in the worst measured row" % f["either"], readme)
+        self.assertIn("in the worst row measured here it fired in %.1f%%" % f["either"], readme)
+        self.assertIn("showed a confidence flag in %.1f%% of logs of 100 forecasts" % f["bands"][100]["confidence"], readme)
+        self.assertIn("the plain report showed at least one flag in %.1f%% of logs" % f["linked_worst"]["plain_either"], readme)
+        self.assertGreater(f["cluster_cost"]["plain_confidence"], f["cluster_cost"]["cluster_confidence"])
         worst = max(max(r["lean"], r["confidence"]) for r in res["false_alarm"])
         self.assertEqual(f["one"], worst)
         self.assertLessEqual(worst, 5.0)  # the bound itself, on every measured row

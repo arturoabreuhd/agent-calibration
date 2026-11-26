@@ -8,7 +8,8 @@ the file matches and that every test named here exists.
 
 Reviews: round 1 on version 0.1.0 and round 2 on 0.2.0, two AI reviewers each
 (called A and B here), and round 3 on 0.4.0 (one reviewer, C). Each reviewer
-saw only a clone of the repository, with no context from the author.
+saw only a clone of the repository, with no context from the author. Round 3
+looked at the first commit of 0.4.0; its findings were fixed in the same version.
 """
 
 
@@ -102,7 +103,7 @@ ATTACKS = [
          today="Bias and every other column are per forecast with or without `--cluster`.",
          size=None, status=FIXED, tests=["test_cluster_keeps_bias_per_forecast"]),
     dict(id="A12", found="round 1, B", title="`capture` skipped forecasts written as list items, headings or table cells",
-         attack="Seven of eight FORECAST lines in ordinary model formatting were dropped with exit code 0.",
+         attack="Most FORECAST lines in ordinary model formatting were dropped, with a zero exit code.",
          today="Those shapes are read. Any line that looks like an attempt and cannot be read stops the "
                "capture with the line listed, and nothing is recorded.",
          size=None, status=FIXED, tests=["test_formats", "test_unreadable_forecast_lines_are_reported"]),
@@ -172,11 +173,12 @@ ATTACKS = [
          tests=["test_hedged_or_double_forecasts_are_refused", "test_capture_records_only_what_the_line_states"]),
     dict(id="A22", found="round 2, A and B", title="One torn line made the whole log unreadable",
          attack="A partial last line (full disk, crash) made every command exit with a parse error.",
-         today="`report`, `list` and `head` read up to the first unreadable line and say so; `verify` lists "
-               "the problem; writes stay refused; `salvage` copies the readable forecasts to a new log.",
+         today="`report` and `list` read up to the first unreadable line and say so; `verify` lists the "
+               "problem; `head` and every write are refused; `salvage` copies the readable forecasts to a new "
+               "log. (Round 3 found that `list` and `head` did not say so: A36.)",
          size=None, status=FIXED,
          tests=["test_torn_line_keeps_the_readable_prefix", "test_salvage_copies_the_readable_part_into_a_new_log",
-                "test_writes_refused_on_a_broken_log"]),
+                "test_writes_refused_on_a_broken_log", "test_list_and_head_say_when_the_log_was_cut"]),
     dict(id="A23", found="round 2, A and B", title="Every report printed a literal `%%`",
          attack="One line of \"How to read this\" was never formatted, and the README test did not look at that section.",
          today="Fixed; the README holds the whole report, pasted by a script.",
@@ -229,8 +231,11 @@ ATTACKS = [
          size=None, status=FIXED, tests=["test_near_miss_forecast_lines_are_not_skipped"]),
     dict(id="A32", found="round 2, B", title="The confidence verdict is an average over probability bands",
          attack="An agent too sure above 80% and not sure enough below it is flagged about as often as a calibrated one.",
-         today="Unchanged and declared under \"What it is not\". Its size is not measured in this repository.",
-         size=None, status=DECLARED, tests=[]),
+         today="Unchanged and declared under \"What it is not\" and Known limits, with its size.",
+         size=lambda res, f: "Such an agent (15 points each way) showed a confidence flag in %s of logs of 100 "
+                             "forecasts and %s of logs of 300." % (p1(f["bands"][100]["confidence"]),
+                                                                  p1(f["bands"][300]["confidence"])),
+         status=DECLARED, tests=["test_known_limits_carry_their_measured_size"]),
     dict(id="A33", found="round 2, B", title="`verify` never read the format number",
          attack="A line with another `fmt` value passed.",
          today="`verify` reports any line whose format is not the one this version reads.",
@@ -248,6 +253,79 @@ ATTACKS = [
          today="Each is stated in the README under \"What it is not\" or \"Known limits\". Open forecasts past "
                "their due date are counted in every report.",
          size=None, status=DECLARED, tests=["test_void_and_open_not_scored_and_past_due_warned"]),
+    # ---- round 3 (0.4.0, first commit) ---------------------------------------
+    dict(id="A36", found="round 3, C (blocking)",
+         title="`list` and `head` did not say that the log was cut",
+         attack="On a log with an unreadable line, `list --open` showed the forecasts before it with no warning, "
+                "and `head` printed a SEQ:HASH of that prefix with the advice to save it. This file said both "
+                "\"say so\"; the test checked only `report`.",
+         today="`list` prints a warning on standard error naming the first problem; `head` refuses.",
+         size=None, status=FIXED, tests=["test_list_and_head_say_when_the_log_was_cut"]),
+    dict(id="A37", found="round 3, C", title="A forecast restated in a reply's summary was recorded twice",
+         attack="`capture` recorded each copy; the copies are fully linked and double n.",
+         today="The same agent, claim and probability twice in one capture stops it with nothing recorded, "
+               "unless `--again`.",
+         size=None, status=FIXED, tests=["test_a_forecast_repeated_inside_one_reply_is_refused"]),
+    dict(id="A38", found="round 3, C", title="A claim that wrapped onto a second line was cut",
+         attack="`capture` read physical lines, so a hard-wrapped claim lost its end; a Unicode line separator "
+                "inside a claim cut it too.",
+         today="A recorded line followed by an indented line that is not a new list item stops the capture. "
+               "Only a newline ends a line; other separators inside a claim are refused. A continuation line "
+               "that is not indented is still not seen.",
+         size=None, status=FIXED, tests=["test_wrapped_or_split_claims_are_refused"]),
+    dict(id="A39", found="round 3, C", title="\"Forecasting: 60% | b\" was skipped next to a valid line",
+         attack="The README said any line that looks like an attempt stops the capture; only the words forecast "
+                "and forecasts did. A word written with a look-alike or invisible character is also skipped.",
+         today="Any word starting with \"forecast\" counts. Look-alike and invisible characters are not "
+               "detected; the README says so.",
+         size=None, status=FIXED, tests=["test_other_spellings_of_the_word_stop_the_capture"]),
+    dict(id="A40", found="round 3, C", title="`salvage` carried hand-edited lines into a log that then verified",
+         attack="An outcome edited by hand failed `verify`; after `salvage` the edited outcome was scored in a "
+                "new log whose chain was intact.",
+         today="`salvage` leaves out every line that does not match its own hash and says how many. It still "
+               "cannot see deleted lines or lines edited and re-hashed, and says that too.",
+         size=None, status=FIXED, tests=["test_salvage_leaves_out_lines_that_fail_their_own_hash"]),
+    dict(id="A41", found="round 3, C", title="Re-importing a file with a changed outcome kept the old one silently",
+         attack="The row was counted as already in the log, with nothing to show the outcomes differed.",
+         today="Nothing is changed, and a warning lists the ids whose outcome differs and points to `correct`. "
+               "Import is experimental.",
+         size=None, status=EXPERIMENTAL, tests=["test_reimport_with_a_changed_outcome_is_reported"]),
+    dict(id="A42", found="round 3, C", title="A closed pipe still printed an exception",
+         attack="`agent-cal list | true` printed \"Exception ignored ... BrokenPipeError\" and exited non-zero, "
+                "though this file listed it as fixed.",
+         today="Output is flushed inside the error handler; the command is silent and exits zero.",
+         size=None, status=FIXED, tests=["test_closed_pipe_is_quiet", "test_bad_bytes_on_stdin_and_broken_pipe"]),
+    dict(id="A43", found="round 3, C", title="Edges of the Python interface and of the seal import",
+         attack="A tag passed as one string became one tag per letter; `resolve(id, True)` raised an "
+                "AttributeError; a sealbook probability written as a bare 1 was read as certainty.",
+         today="One string is one tag; a non-text outcome is a clear error; a bare whole number is refused "
+               "in a sealbook as everywhere else.",
+         size=None, status=FIXED, tests=["test_api_edges"]),
+    dict(id="A44", found="round 3, C", title="The worst measured row understated how often a calibrated row shows a flag",
+         attack="Every report printed only the worst measured figure; with forecasts at two opposite values in "
+                "equal shares the two tests are nearly independent and the share approaches twice one test's rate.",
+         today="The report and the README give the ceiling (twice the rate of one test) next to the worst "
+               "measured row, and the benchmark has rows of that shape.",
+         size=lambda res, f: "; ".join("%d forecasts at %s: %s" % (r["n"], r["stated"], p1(r["either"]))
+                                       for r in res["false_alarm"] if " or " in r["stated"])
+                             + " of calibrated logs with at least one flag; worst row of the table %s." % p1(f["either"]),
+         status=DECLARED, tests=["test_report_states_power_and_never_says_calibrated"]),
+    dict(id="A45", found="round 3, C", title="Linked outcomes and `--cluster`: sizes were missing",
+         attack="The README said linked outcomes break the bound and that the power of `--cluster` was not "
+                "measured, without a size for either.",
+         today="Both are measured and printed: in the README, and the cost of `--cluster` in its own banner.",
+         size=lambda res, f: "; ".join(
+             "%s agent, %d × %d %s: plain %s, with --cluster %s"
+             % (r["agent"], r["batches"], r["size"], "linked " + r["link"] if r["agent"] == "calibrated" else "independent",
+                p1(r["plain_either"] if r["agent"] == "calibrated" else r["plain_confidence"]),
+                p1(r["cluster_either"] if r["agent"] == "calibrated" else r["cluster_confidence"]))
+             for r in res["linked"]) + " (calibrated: any flag; too sure: confidence flag).",
+         status=DECLARED, tests=["test_known_limits_carry_their_measured_size", "test_cluster_never_adds_a_flag"]),
+    dict(id="A46", found="round 3, C", title="Reports on very large logs are slow",
+         attack="The exact distribution is quadratic in the number of forecasts; a report on tens of thousands "
+                "of forecasts takes a long time, and every write re-reads the log.",
+         today="Unchanged; the README says so under Known limits. No timing is quoted because it depends on the machine.",
+         size=None, status=DECLARED, tests=[]),
 ]
 
 
@@ -258,11 +336,14 @@ def render(res, f):
            "`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and "
            "no context, and was asked to make the tool give a false answer or to find a claim the code does not "
            "keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); "
-           "round 3 looked at 0.4.0. No human statistician has audited it.", "",
+           "round 3 (one reviewer, C) looked at the first commit of 0.4.0, and its findings are fixed or "
+           "declared in the same version. No human statistician has audited it.", "",
            "Every finding that could change an answer is listed, with what happens today. \"Measured size\" comes "
-           "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 2,000+ "
+           "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 1,000+ "
            "forecasts and for repeated looks); the tests the earlier versions used are kept in "
-           "`benchmarks/retired.py` only so that their size can be measured here." % res["runs"], "",
+           "`benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so "
+           "a setup that appears in two tables has two slightly different figures. Descriptions of what a "
+           "review did are in words, not figures." % res["runs"], "",
            "Status: **fixed** (the attack no longer works), **declared limit** (it still works; the README says "
            "so, with its size where there is one), **experimental** (the feature is kept but is outside the "
            "verdict guarantee), **open**.", ""]

@@ -19,15 +19,15 @@ This repository was reviewed blind by AI models, not audited by a human statisti
   *Tests:* `test_exact_p_value_by_hand`, `test_poisson_binomial_matches_binomial`, `test_confidence_does_not_depend_on_wording`, `test_no_verdict_under_ten`, `test_report_states_power_and_never_says_calibrated`.
 - **A bound on false flags that holds by construction.** With forecasts whose outcomes are independent, each test flags a calibrated agent at most 5% of the time, at any number of forecasts. The measured rates are in [How often the verdicts fire](#how-often-the-verdicts-fire). *Tests:* `test_false_alarm_rate_is_at_most_5_percent`, `test_confidence_false_alarm_rate_is_at_most_5_percent`, `test_large_logs_stay_exact`.
 - **Plain calibration arithmetic** on forecasts resolved yes or no: the Brier score in the usual binary form ([Brier 1950](https://doi.org/10.1175/1520-0493(1950)078%3C0001:VOFEIT%3E2.0.CO;2) defined a two-class version with twice the range) next to the Brier of always saying that row's final hit rate; the bias, mean of (probability − outcome); and a reliability table with Wilson ranges ([Wilson 1927](https://doi.org/10.1080/01621459.1927.10502953)). Per agent, per model, per tag, per batch or per source. *Tests:* `test_brier_by_hand`, `test_reliability_bins`, `test_wilson_known_value`, `test_groups_by_agent_model_tag_batch_source`.
-- **A visible count of what is not scored:** void, still open, open past their due date, and forecasts that said 0% or 100% and turned out wrong. *Tests:* `test_void_and_open_not_scored_and_past_due_warned`, `test_certain_and_wrong_is_called_out`.
-- **Capture from agents' replies, all or nothing.** Ask subagents to write `FORECAST: 30% | <claim>` lines; `agent-cal capture` records them. It records a line only when the text between the word and the first `|` is a single point probability, and it stops, recording nothing, on any line that looks like an attempt it cannot read. *Tests:* class `TestCapture`, `test_capture_records_only_what_the_line_states`.
-- **Repairs without editing.** `correct` appends a correction and keeps the first outcome; `salvage` copies the readable forecasts of a broken log into a new one, marked as imported. Retrying an `add` or `capture` that already worked is refused unless `--again`. *Tests:* class `TestRepairs`.
+- **A visible count of what the verdicts do not show:** forecasts not scored (void, still open, open past their due date), and forecasts that said 0% or 100% and turned out wrong. *Tests:* `test_void_and_open_not_scored_and_past_due_warned`, `test_certain_and_wrong_is_called_out`.
+- **Capture from agents' replies, all or nothing.** Ask subagents to write `FORECAST: 30% | <claim>` lines; `agent-cal capture` records them. It records a line only when the text between the word and the first `|` is a single point probability. It stops, recording nothing, when it cannot read a line that holds a word starting with "forecast" (any case), a digit, and a `|` or a colon right after the word; when the same forecast appears twice in one reply; and when a claim seems to wrap onto the next line. A word spelled with look-alike or invisible characters is not recognised, so compare what was recorded with the reply. *Tests:* class `TestCapture`, `test_capture_records_only_what_the_line_states`, `test_other_spellings_of_the_word_stop_the_capture`, `test_a_forecast_repeated_inside_one_reply_is_refused`, `test_wrapped_or_split_claims_are_refused`.
+- **Repairs without editing.** `correct` appends a correction and keeps the first outcome; `salvage` copies the readable forecasts of a broken log into a new one, marked as imported, leaving out lines that fail their own hash; it cannot tell whether lines were deleted, or edited and re-hashed. `list` warns and `head` refuses when the log fails `verify`. Retrying an `add` or `capture` that already worked is refused unless `--again`. *Tests:* class `TestRepairs`, `test_salvage_leaves_out_lines_that_fail_their_own_hash`, `test_list_and_head_say_when_the_log_was_cut`.
 - **Errors, not tracebacks,** for the bad inputs the reviews tried. *Tests:* `test_errors_have_no_traceback`, `test_refused_forms`, `test_edge_inputs_give_clear_errors`, `test_malformed_lines_give_errors_not_tracebacks`, `test_file_system_errors_are_clear`, `test_bad_bytes_on_stdin_and_broken_pipe`.
 
 ## What it is not
 
 - **Not proof of calibration.** No output of this tool says an agent is calibrated. "No flag at this sample size" means two tests of the total count did not fire.
-- **Not a slope or reliability test.** It tests the total number of hits, raw and folded. It does not fit a calibration slope and does not test each probability band; an agent too sure above 80% and not sure enough below it can average out. The size of that blind spot is not measured here.
+- **Not a slope or reliability test.** It tests the total number of hits, raw and folded. It does not fit a calibration slope and does not test each probability band; an agent too sure above 80% and not sure enough below it averages out (measured under Known limits).
 - **Not a judge of any model in general.** A report describes *these* agents, with *these* prompts, on *these* tasks. The demo below uses made-up agents on made-up models.
 - **Not a clock or a notary.** Times come from the computer that wrote the log. `agent-cal verify` catches lines edited, deleted, inserted or moved **without recomputing the hashes after them**. It does **not** catch lines cut from the end, or an edit followed by recomputing the later hashes, which takes a few lines of script. For those, save the output of `agent-cal head` somewhere the writers cannot change; `verify --head SEQ:HASH` then fails if that entry is gone or changed. *Tests:* class `TestTamper`, `test_rechained_edit_passes_verify_and_fails_a_saved_head`.
 - **Not a check that a forecast was blind.** The tool cannot know whether the agent could already see the outcome.
@@ -41,15 +41,16 @@ Every rate below is copied from [`benchmarks/results.json`](benchmarks/results.j
 
 <!-- gen:limits -->
 - **"No flag" is weak evidence.** Under 10 forecasts there is no verdict; under 30 the report says to treat every number as rough. Against the textbook too-sure agent (true log-odds = 0.5 × stated log-odds, stated 5–95%), TOO SURE fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300. The lean test fired on that agent in 6% of logs of 30 forecasts, 7% of 100 and 8% of 300. Against a milder distortion (0.7 ×), TOO SURE fired in 8% of logs of 30 forecasts, 21% of 100 and 53% of 300. An agent whose claims come true at half the stated chance (stated 25–60%) was flagged by the lean test in 64% of logs of 30 forecasts and by the confidence test in 5%.
-- **Two tests per row, so more than 5% of calibrated rows show a flag.** Each test alone stays at or under 5% by construction; its worst measured row was 4.4% (300 forecasts stated at 5–95%). At least one of the two fired in 8.4% of calibrated logs in the worst measured row (300 forecasts stated at 5–95%).
+- **Two tests per row, so more than 5% of calibrated rows show a flag.** Each test alone stays at or under 5% by construction; its worst measured row was 5.0% (1000 forecasts stated at 10% or 90%). At least one of the two can fire in up to 10% of calibrated rows; in the worst row measured here it fired in 8.4% (300 forecasts stated at 5–95%).
+- **Errors that cancel across probability bands are invisible.** An agent too sure above 80% and not sure enough below it, by 15 points each way, showed a confidence flag in 6.5% of logs of 100 forecasts and 6.4% of logs of 300: about what a calibrated agent shows. Only the reliability table can show it.
+- **Linked outcomes break the bound.** The tests assume independent outcomes. The same question asked several times, or several results of one run, make flags easier to get, and the tool cannot detect that. Measured on calibrated agents: with 30 batches of 10 forecasts, fully linked, the plain report showed at least one flag in 56.8% of logs. `--cluster batch` is an experimental answer (below) and costs most of the power: on a textbook too-sure agent with 300 forecasts in 30 batches, TOO SURE fired in 8% of logs with it and 95% without.
 - **Looking again and again breaks the bound.** The 5% holds for one look at a size chosen in advance. Measured: looking every resolution up to 50 forecasts, the lean test fired at least once in 13% of calibrated logs and the confidence test in 13%; looking every resolution up to 100 forecasts, the lean test fired at least once in 17% of calibrated logs and the confidence test in 21%; looking every 10 resolutions up to 300 forecasts, the lean test fired at least once in 20% of calibrated logs and the confidence test in 23%. Decide in advance when to look.
 - **A lean flag next to TOO SURE says nothing about direction.** On an agent built to be too extreme with no lean at all, the lean test fired in 18% of logs of 30 forecasts and 22% of logs of 100. The label then carries a caveat.
 <!-- /gen:limits -->
-- **Linked outcomes break the bound.** The tests assume independent outcomes. The same question asked several times, or several results of one run, make flags easier to get than the stated rate, and the tool cannot detect that. `--cluster` is an experimental answer (below).
 - **The base-rate baseline uses hindsight.** "Brier, base rate" is the score of always saying the final hit rate of that row, which nobody knew in advance.
 - **Selective resolution.** If misses are left unresolved or voided, the score looks better than it is. Past-due open forecasts are reported; forecasts with no `--due` date that are never resolved are counted as open but not flagged.
 - **A broken log stays broken.** Once `verify` fails, the log takes no more writes; `salvage` carries its readable forecasts into a new log, as imports.
-- **One log per path.** The default log is `./agent-calibration.jsonl` in the current folder; agents working in different folders need the same absolute `--log` or `$AGENT_CAL_LOG`. Each write re-reads and re-verifies the whole log, so writes get slower as the log grows.
+- **One log per path.** The default log is `./agent-calibration.jsonl` in the current folder; agents working in different folders need the same absolute `--log` or `$AGENT_CAL_LOG`. Each write re-reads and re-verifies the whole log, and the report computes an exact distribution for every row, so both get slow on logs of many thousands of forecasts.
 - **Windows is untested.** The lock uses `msvcrt.locking` there; no test has run on Windows.
 - **Not public yet.** The clone and plugin commands below need the repository to be published. `seal`, the sibling tool that `import --seal` reads, is not public either.
 
@@ -57,8 +58,8 @@ Every rate below is copied from [`benchmarks/results.json`](benchmarks/results.j
 
 Most of the false answers the reviews found were in three places. One was fixed and stays in the core (`capture`, above). The other two are kept, say "experimental" when used, and are not covered by the bound on false flags:
 
-- **`report --cluster batch`** tests each row twice, once with independent forecasts and once with every batch decided by a single draw, and keeps the larger p-value. It can therefore remove a flag and never adds one, and it gives no verdict under 10 batches. The 5% bound is proven for those two cases only. For dependence between them it was measured at the few points in the table below, and its power was not measured. *Why experimental:* a correct general test needs a model of the dependence, which the log does not have. *Tests:* `test_cluster_never_adds_a_flag`, `test_clustered_false_alarms_in_the_reviewers_setups`, `test_cluster_verdict_needs_ten_clusters`, `test_cluster_keeps_bias_per_forecast`.
-- **`import --csv` and `import --seal`** bring in forecasts this tool did not see being written. They are marked `source=import`, the report says how many are scored, and `report --live-only` leaves them out. Identical rows in one file are all kept; a row that matches an open imported forecast records its outcome; a bad row imports nothing. *Why experimental:* the tool cannot check when an imported forecast was made, and the rule for matching rows is a guess about what the user meant. *Tests:* class `TestImport`, `test_live_only_drops_imports`, `test_report_marks_imports_as_experimental`.
+- **`report --cluster batch`** tests each row twice, once with independent forecasts and once with every batch decided by a single draw, and keeps the larger p-value. It can therefore remove a flag and never adds one, and it gives no verdict under 10 batches. The 5% bound is proven for the lean test in those two cases only; for the confidence test and for dependence between the two cases it was measured at the points in the tables below. It removes most true flags too (Known limits), so "no flag" under `--cluster` says very little. *Why experimental:* a correct general test needs a model of the dependence, which the log does not have. *Tests:* `test_cluster_never_adds_a_flag`, `test_clustered_false_alarms_in_the_reviewers_setups`, `test_cluster_verdict_needs_ten_clusters`, `test_cluster_keeps_bias_per_forecast`.
+- **`import --csv` and `import --seal`** bring in forecasts this tool did not see being written. They are marked `source=import`, the report says how many are scored, and `report --live-only` leaves them out. Identical rows in one file are all kept; a row that matches an open imported forecast records its outcome; a row whose outcome differs from the one already in the log changes nothing and is listed in a warning; a bad row imports nothing. *Why experimental:* the tool cannot check when an imported forecast was made, and the rule for matching rows is a guess about what the user meant. *Tests:* class `TestImport`, `test_live_only_drops_imports`, `test_report_marks_imports_as_experimental`, `test_reimport_with_a_changed_outcome_is_reported`.
 
 ## Install
 
@@ -137,7 +138,7 @@ Logged live: 180 · imported: 0.
 |---|---|---|---|---|---|---|---|---|
 | all | 180 | 45% | 38% (69) | 0.207 | 0.236 | +0.07 | LEANS YES: came true less often than said (p 0.040; the agent is also TOO SURE, which trips this test without any lean) | TOO SURE (sure 75%, right 68%, p 0.025) |
 
-Each row is tested twice (lean and confidence). With independent forecasts each test flags a calibrated row at most 5% of the time, by construction. The two together flag more: in the worst measured row, 8.4% of calibrated logs showed at least one flag.
+Each row is tested twice (lean and confidence). With independent forecasts each test flags a calibrated row at most 5% of the time, by construction. The two together flag more, up to 10% of calibrated rows; in the worst row measured here, 8.4% of calibrated logs showed at least one flag.
 
 "no flag at this sample size" is not "calibrated": it means these two tests did not fire. Measured on simulated logs of a textbook too-sure agent (true log-odds = 0.5 × stated log-odds, stated 5–95%), the confidence test fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300; the lean test in 6% of logs of 30 forecasts, 7% of 100 and 8% of 300. Not tested at all: the calibration slope, each probability band on its own, links between outcomes, and whether each forecast was made before its outcome could be seen.
 
@@ -191,7 +192,7 @@ Bins include their lower edge, not their upper one (20% falls in 20%–40%).
 
 The batches here are not really linked, so this shows what `--cluster` costs: both flags go.
 
-> **Experimental, outside the verdict guarantee:** `--cluster batch`. Each p-value is the larger of the exact test with independent forecasts and with each `batch` decided by one draw, so --cluster can remove a flag and never adds one; no verdict under 10 clusters. The 5% bound is proven for those two cases only, and the power of the tests under --cluster was not measured. Bias and every other column are still per forecast.
+> **Experimental, outside the verdict guarantee:** `--cluster batch`. Each p-value is the larger of the exact test with independent forecasts and with each `batch` decided by one draw, so --cluster can remove a flag and never adds one; no verdict under 10 clusters. The 5% bound is proven for the lean test in those two cases and measured elsewhere. --cluster also removes most true flags: on a textbook too-sure agent with 300 forecasts in 30 batches, TOO SURE fired in 8% of simulated logs with --cluster and 95% without. Bias and every other column are still per forecast.
 
 ```
 | explorer | 45 | 41% | 20% (9) | 0.246 | 0.160 | +0.21 | no flag at this sample size (p 0.077) | no flag at this sample size (sure 62%, right 49%, p 0.331) |
@@ -202,7 +203,7 @@ The batches here are not really linked, so this shows what `--cluster` costs: bo
 ## How often the verdicts fire
 
 <!-- gen:rates -->
-From `python3 benchmarks/false_alarm.py` (seeded; 5000 simulated logs per row, a tenth of that for rows of 2,000+ forecasts and for repeated looks; stated probabilities drawn uniformly in the range). The script takes several minutes.
+From `python3 benchmarks/false_alarm.py` (seeded; 5000 simulated logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks; stated probabilities drawn uniformly in the range, or each one of two values where the row says "or"). Rows are seeded separately, so the same setup measured in two tables gives slightly different figures. The script takes a long time.
 
 **False flags, independent forecasts** (agents calibrated by construction; "either" = at least one of the two flags):
 
@@ -221,6 +222,8 @@ From `python3 benchmarks/false_alarm.py` (seeded; 5000 simulated logs per row, a
 | 300 | 5–95% | 5000 | 4.2% | 4.4% | 8.4% |
 | 2001 | 0.2% | 500 | 4.2% | 4.2% | 4.2% |
 | 3000 | 0.3% | 500 | 4.2% | 4.2% | 4.2% |
+| 300 | 10% or 90% | 5000 | 3.6% | 3.5% | 7.0% |
+| 1000 | 10% or 90% | 500 | 3.0% | 5.0% | 7.4% |
 
 **Experimental `--cluster batch`, calibrated agents with linked batches** ("full": each batch decided by one draw; "half": each forecast uses its batch's draw half of the time; "p below 5%" measures the test itself, "flagged" is what the report prints, which gives no verdict under 10 batches):
 
@@ -236,6 +239,17 @@ From `python3 benchmarks/false_alarm.py` (seeded; 5000 simulated logs per row, a
 | 30 × 10 | 70% | half | 0.1% | 0.1% | 0.1% | 0.1% |
 | 2 × 5 | 5% | full | 0.1% | 0.1% | no verdict | no verdict |
 | 20 × 3 | 5% | full | 1.6% | 1.6% | 1.6% | 1.6% |
+
+**Linked outcomes, plain report and `--cluster batch` on the same logs** ("calibrated": share of logs with at least one false flag; "too sure": the textbook too-sure agent with independent outcomes filed in batches, share of logs with a confidence flag):
+
+| agent | batches × size | stated | link | logs | plain report | with --cluster |
+|---|---|---|---|---|---|---|
+| calibrated | 10 × 3 | 30% | full | 5000 | 30.2% | 0.9% |
+| calibrated | 30 × 10 | 70% | half | 5000 | 27.1% | 0.0% |
+| calibrated | 30 × 10 | 70% | full | 5000 | 56.8% | 2.6% |
+| too sure | 10 × 3 | 5–95% | none | 5000 | 19.6% | 3.1% |
+| too sure | 30 × 10 | 5–95% | none | 5000 | 95.1% | 8.1% |
+| too sure | 100 × 3 | 5–95% | none | 5000 | 94.7% | 74.3% |
 
 **Looking again and again** (calibrated agents, stated 5–95%; share of logs flagged at least once):
 
@@ -262,6 +276,8 @@ From `python3 benchmarks/false_alarm.py` (seeded; 5000 simulated logs per row, a
 | 300 | slope 0.7 (too sure) | 5–95% | 6% | 53% |
 | 30 | slope 2 (not sure enough) | 5–95% | 1% | 19% |
 | 100 | slope 2 (not sure enough) | 5–95% | 1% | 72% |
+| 100 | too sure above 80%, not sure enough below (15 points each way) | 55–75% or 80–95% | 6% | 6% |
+| 300 | too sure above 80%, not sure enough below (15 points each way) | 55–75% or 80–95% | 6% | 6% |
 <!-- /gen:rates -->
 
 ## Where the numbers come from
@@ -281,7 +297,7 @@ One JSON object per line, keys sorted, no spaces (canonical JSON). Three kinds: 
 {"at":"2026-01-05T10:31:00Z","entry_hash":"77f8f74329fda47d8bfc7647feb7bc36c4ff60480900cdbe2f388ee1a560ae7d","fmt":1,"id":"083fdb1ed801","note":"synthetic outcome","outcome":"no","prev":"a719cfed12834abba19776d8b7d09c4e921a7ad883f37cb54c1329d8d267ffb2","seq":12,"type":"resolve"}
 ```
 
-`entry_hash` is the SHA-256 of the canonical JSON of the entry without `entry_hash`; `prev` is the `entry_hash` of the line before. `agent-cal report --json` prints every number in the Markdown report, plus the p-values and the test used for each verdict of each row.
+`entry_hash` is the SHA-256 of the canonical JSON of the entry without `entry_hash`; `prev` is the `entry_hash` of the line before. `agent-cal report --json` prints the numbers of the report's tables, plus the p-values and the test used for each verdict of each row; it does not carry the report's sentences about power and limits.
 
 ## Checks
 

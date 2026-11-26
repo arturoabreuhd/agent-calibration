@@ -198,9 +198,9 @@ class TestCaptureAttacks(unittest.TestCase):
                 # skipped only when the word forecast(s) does not stand alone, or there is no digit,
                 # or there is neither a "|" nor a "forecast:" label
                 self.assertIsNone(re.search(r"(?<![A-Za-z])FORECAST(?![A-Za-z])", line), line)
-                alone = re.search(r"(?<![A-Za-z])forecasts?(?![A-Za-z])", line, re.I)
+                alone = re.search(r"(?<![A-Za-z])forecast", line, re.I)
                 self.assertTrue(alone is None or not re.search(r"[0-9]", line) or
-                                ("|" not in line and not re.search(r"forecasts?[*_`]*\s*[:=]", line, re.I)), line)
+                                ("|" not in line and not re.search(r"forecast[a-z]*[*_`]*\s*[:=]", line, re.I)), line)
                 skipped += 1
                 continue
             self.assertEqual(len(got) + len(problems), 1, line)
@@ -214,6 +214,134 @@ class TestCaptureAttacks(unittest.TestCase):
             between = re.sub(r"^(?:[:=]|[-–—](?=\s))", "", between).strip(" \t*_`")
             self.assertEqual(parse_probability(between), got[0]["probability"], line)
         self.assertGreater(recorded, 300)
+
+
+class TestRound3(TmpCase):
+    """Findings of the third blind review (ATTACKS.md A36 to A43)."""
+
+    def test_list_and_head_say_when_the_log_was_cut(self):
+        """A36: three forecasts, a junk line after the first; list showed one with no warning."""
+        for i in range(3):
+            self.log.add("30%", "c%d" % i, agent="a")
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        lines.insert(1, '{"torn')
+        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for argv in (["list"], ["list", "--open"], ["list", "--json"]):
+            rc, out, err = run_cli("--log", str(self.path), *argv)
+            self.assertEqual(rc, 0)
+            self.assertIn("WARNING", err)
+            self.assertIn("forecasts may be missing", err)
+        rc, out, err = run_cli("--log", str(self.path), "head")
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("no head worth saving", err)
+        self.log2 = Log(self.dir / "ok.jsonl", clock=Clock())
+        self.log2.add("30%", "x", agent="a")
+        rc, out, err = run_cli("--log", str(self.dir / "ok.jsonl"), "list")
+        self.assertNotIn("WARNING", err)
+
+    def test_a_forecast_repeated_inside_one_reply_is_refused(self):
+        """A37: a closing summary that restates the forecasts doubled them."""
+        reply = self.dir / "r.md"
+        reply.write_text("FORECAST: 30% | the patch fixes test_parse\nFORECAST: 80% | lint stays clean\n\n"
+                         "## Summary\n- FORECAST: 30% | the patch fixes test_parse\n", encoding="utf-8")
+        rc, out, err = run_cli("--log", str(self.path), "capture", str(reply), "--agent", "s")
+        self.assertEqual(rc, 1)
+        self.assertIn("appears twice", err)
+        self.assertFalse(self.path.exists() and self.path.read_text())
+        rc, out, err = run_cli("--log", str(self.path), "capture", str(reply), "--agent", "s", "--again")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.log.state()), 3)
+
+    def test_wrapped_or_split_claims_are_refused(self):
+        """A38: a claim that wraps onto the next line, or holds a Unicode line separator, was cut."""
+        got, problems = parse_forecast_lines("FORECAST: 70% | all tests pass on the first run after\n"
+                                             "  the patch is applied and the linter is clean\n")
+        self.assertEqual(got, [])
+        self.assertIn("continue on the next line", problems[0][2])
+        got, problems = parse_forecast_lines("- FORECAST: 70% | a\n  - FORECAST: 20% | b\n\n  1. next\n")
+        self.assertEqual((len(got), problems), (2, []))
+        for sep in ("\u2028", "\x0b", "\x1c", "\x85"):
+            got, _ = parse_forecast_lines("FORECAST: 30%% | tests pass%sand lint is clean" % sep)
+            self.assertEqual(len(got), 1)
+            self.assertIn("and lint is clean", got[0]["text"])  # not cut here...
+            with self.assertRaises(LogError):  # ...and refused when recorded
+                self.log.add(got[0]["probability"], got[0]["text"], agent="a")
+
+    def test_other_spellings_of_the_word_stop_the_capture(self):
+        """A39: 'Forecasting: 60% | b' next to a valid line was dropped in silence."""
+        for bad in ("Forecasting: 60% | b", "Forecasted: 30% | x", "forecasting 60% | b"):
+            got, problems = parse_forecast_lines("FORECAST: 30% | a\n" + bad + "\n")
+            self.assertEqual(len(got), 1, bad)
+            self.assertEqual(len(problems), 1, bad)
+
+    def test_salvage_leaves_out_lines_that_fail_their_own_hash(self):
+        """A40: a hand-edited outcome was carried into a new log that then verified."""
+        a = self.log.add("90%", "release ships friday", agent="a")
+        self.log.resolve(a["id"], "no")
+        b = self.log.add("20%", "untouched", agent="a")
+        self.log.resolve(b["id"], "no")
+        text = self.path.read_text(encoding="utf-8")
+        self.path.write_text(text.replace('"outcome":"no"', '"outcome":"yes"', 1), encoding="utf-8")
+        self.assertTrue(self.log.verify())
+        new = self.dir / "new.jsonl"
+        rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        self.assertEqual(rc, 0)
+        self.assertIn("1 line(s) did not match their own hash", out)
+        st = {r["forecast"]["text"]: r["resolution"] for r in Log(new).state().values()}
+        self.assertIsNone(st["release ships friday"])  # the edited outcome is not carried over
+        self.assertEqual(st["untouched"]["outcome"], "no")
+
+    def test_reimport_with_a_changed_outcome_is_reported(self):
+        """A41: the row was counted as 'already in the log' and the change was lost without a word."""
+        head = "agent,probability,text,outcome,said_at\n"
+        c = self.dir / "c.csv"
+        c.write_text(head + "bot,0.3,claim one,yes,2026-01-01T00:00:00Z\n", encoding="utf-8")
+        run_cli("--log", str(self.path), "import", "--csv", str(c))
+        c.write_text(head + "bot,0.3,claim one,no,2026-01-01T00:00:00Z\n", encoding="utf-8")
+        rc, out, err = run_cli("--log", str(self.path), "import", "--csv", str(c))
+        self.assertEqual(rc, 0)
+        self.assertIn("WARNING: 1 of those row(s) carry an outcome different", out)
+        fid = list(self.log.state())[0]
+        self.assertIn(fid, out)
+        self.assertEqual(self.log.state()[fid]["resolution"]["outcome"], "yes")
+        c.write_text(head + "bot,0.3,claim one,yes,2026-01-01T00:00:00Z\n", encoding="utf-8")
+        rc, out, err = run_cli("--log", str(self.path), "import", "--csv", str(c))
+        self.assertNotIn("WARNING", out)
+
+    def test_closed_pipe_is_quiet(self):
+        """A42: 'list | true' printed 'Exception ignored ... BrokenPipeError' and exited 120."""
+        import os
+        import subprocess
+        for i in range(3):
+            self.log.add("30%", "c%d" % i, agent="a")
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        for cmd in ("list", "report"):
+            r = subprocess.run("set -o pipefail; %s -m agent_calibration --log '%s' %s | true"
+                               % (sys.executable, self.path, cmd), shell=True, executable="/bin/bash",
+                               env=env, capture_output=True)
+            self.assertEqual(r.stderr, b"", cmd)
+            self.assertEqual(r.returncode, 0, cmd)
+
+    def test_api_edges(self):
+        """A43: a tag given as one string became one tag per letter; resolve(id, True) raised AttributeError;
+        a sealbook probability of a bare 1 was read as certainty."""
+        f = self.log.add("30%", "x", agent="a", tags="urgent")
+        self.assertEqual(f["tags"], ["urgent"])
+        with self.assertRaises(LogError):
+            self.log.resolve(f["id"], True)
+        from agent_calibration.importers import import_seal
+        import hashlib
+        book = self.dir / "book"
+        (book / "claims").mkdir(parents=True)
+        raw = json.dumps({"kind": "prediction", "probability": 1, "text": "t", "author": "s"}).encode()
+        cid = hashlib.sha256(raw).hexdigest()[:12]
+        (book / "claims" / (cid + ".json")).write_bytes(raw)
+        (book / "ledger.jsonl").write_text(
+            json.dumps({"type": "seal", "id": cid, "at": "2026-01-01T00:00:00Z", "visibility": "public"}) + "\n"
+            + json.dumps({"type": "resolve", "id": cid, "outcome": "yes", "at": "2026-01-02T00:00:00Z"}) + "\n",
+            encoding="utf-8")
+        with self.assertRaises(LogError):
+            import_seal(self.log, book)
 
 
 if __name__ == "__main__":

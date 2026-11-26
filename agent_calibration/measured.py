@@ -4,5 +4,7 @@ LOGS_PER_ROW = 5000
 # 0.5 x stated log-odds, stated probabilities uniform on 5-95%. Keyed by forecasts per log.
 TEXTBOOK_TOO_SURE = {30: {'lean': 5.6, 'confidence': 17.7}, 100: {'lean': 7.0, 'confidence': 53.0}, 300: {'lean': 7.5, 'confidence': 94.6}}
 # Worst measured rows for calibrated agents with independent forecasts (% of logs flagged).
-WORST_ONE_TEST = 4.4
+WORST_ONE_TEST = 5.0
 WORST_EITHER = 8.4
+# What --cluster costs: confidence flags (%) on a textbook too-sure agent, same logs.
+CLUSTER_COST = {'forecasts': 300, 'batches': 30, 'with_cluster': 8.1, 'without': 95.1}

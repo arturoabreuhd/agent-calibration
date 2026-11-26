@@ -158,9 +158,13 @@ def markdown(rep: dict) -> str:
         out.append("**Experimental, outside the verdict guarantee:** `--cluster %s`. Each p-value is the larger "
                    "of the exact test with independent forecasts and with each `%s` decided by one draw, so "
                    "--cluster can remove a flag and never adds one; no verdict under %d clusters. The %.0f%% "
-                   "bound is proven for those two cases only, and the power of the tests under --cluster was "
-                   "not measured. Bias and every other column are still per forecast."
-                   % (rep["cluster"], rep["cluster"], MIN_N_FOR_VERDICT, 100 * ALPHA))
+                   "bound is proven for the lean test in those two cases and measured elsewhere. --cluster "
+                   "also removes most true flags: on a textbook too-sure agent with %d forecasts in %d "
+                   "batches, TOO SURE fired in %.0f%% of simulated logs with --cluster and %.0f%% without. "
+                   "Bias and every other column are still per forecast."
+                   % (rep["cluster"], rep["cluster"], MIN_N_FOR_VERDICT, 100 * ALPHA,
+                      measured.CLUSTER_COST["forecasts"], measured.CLUSTER_COST["batches"],
+                      measured.CLUSTER_COST["with_cluster"], measured.CLUSTER_COST["without"]))
     out.append("")
     if c["open_past_due"]:
         out.append("**Warning:** %d forecasts are past their due date and unresolved. Unresolved misses "
@@ -181,9 +185,10 @@ def markdown(rep: dict) -> str:
         out.append("")
     if o["n"] >= MIN_N_FOR_VERDICT:
         out.append("Each row is tested twice (lean and confidence). With independent forecasts each test flags "
-                   "a calibrated row at most %.0f%% of the time, by construction. The two together flag more: "
-                   "in the worst measured row, %.1f%% of calibrated logs showed at least one flag."
-                   % (100 * ALPHA, measured.WORST_EITHER))
+                   "a calibrated row at most %.0f%% of the time, by construction. The two together flag more, "
+                   "up to %.0f%% of calibrated rows; in the worst row measured here, %.1f%% of calibrated logs "
+                   "showed at least one flag."
+                   % (100 * ALPHA, 200 * ALPHA, measured.WORST_EITHER))
         out.append("")
         out.append(power_line())
         out.append("")
@@ -198,6 +203,8 @@ def markdown(rep: dict) -> str:
         out.append("")
         if field == "tag":
             out.append("A forecast with several tags is counted in each of them.")
+        if any(MIN_N_FOR_VERDICT <= r["n"] < ROUGH_N for r in rows):
+            out.append("Rows with fewer than %d resolved forecasts: treat their numbers as rough." % ROUGH_N)
         if tested > 1:
             out.append("%d rows here have verdicts, %d tests in all. Each flags a calibrated row at most %.0f%% of "
                        "the time, so on average up to %.2f flags here could come from chance alone. \"%s\" "

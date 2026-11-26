@@ -19,7 +19,10 @@ Sections:
    - "extreme": says 80-95% or 5-20%, true chance 0.5 + 0.3 x (stated - 0.5);
    - "slope g": the textbook model of over/under-confidence, stated p uniform
      on 5-95%, true chance expit(g x logit(p)); g < 1 is too sure.
-5. ``retired``: the tests earlier versions used (benchmarks/retired.py), on
+   - "bands": too sure above 80% and not sure enough below, by 15 points.
+5. ``linked``: what linked outcomes do to the plain report, and what
+   --cluster batch costs in detection.
+6. ``retired``: the tests earlier versions used (benchmarks/retired.py), on
    the same calibrated logs as the current test, to give ATTACKS.md its sizes.
 
 Run:
@@ -27,7 +30,7 @@ Run:
     python3 benchmarks/false_alarm.py --write    # also rewrite benchmarks/results.json
     python3 benchmarks/false_alarm.py --check    # rerun everything and compare with results.json
 
-Rows with 2,000+ forecasts and the ``looks`` rows use a tenth of the logs.
+Rows with 1,000+ forecasts and the ``looks`` rows use a tenth of the logs.
 """
 import json
 import math
@@ -48,6 +51,7 @@ FALSE_ALARM_ROWS = [  # (n, low, high)
     (10, 0.05, 0.05), (10, 0.05, 0.15), (10, 0.05, 0.95), (30, 0.01, 0.10), (30, 0.05, 0.30),
     (30, 0.25, 0.60), (30, 0.50, 0.90), (30, 0.85, 0.99), (30, 0.05, 0.95), (100, 0.05, 0.95),
     (300, 0.05, 0.95), (2001, 0.002, 0.002), (3000, 0.003, 0.003),
+    (300, 0.10, 0.90, "ends"), (1000, 0.10, 0.90, "ends"),  # each forecast is exactly the low or the high value
 ]
 CLUSTER_ROWS = [  # (batches, size, p, link)
     (4, 10, 0.30, "full"), (5, 10, 0.10, "full"), (10, 3, 0.30, "full"), (4, 10, 0.70, "full"),
@@ -61,6 +65,11 @@ POWER_ROWS = [  # (n, kind, stated label)
     (30, 0.5, "5–95%"), (100, 0.5, "5–95%"), (300, 0.5, "5–95%"),
     (30, 0.7, "5–95%"), (100, 0.7, "5–95%"), (300, 0.7, "5–95%"),
     (30, 2.0, "5–95%"), (100, 2.0, "5–95%"),
+    (100, "bands", "55–75% or 80–95%"), (300, "bands", "55–75% or 80–95%"),
+]
+LINKED_ROWS = [  # (batches, size, p, link, what): linked outcomes and the tests that ignore or allow for them
+    (10, 3, 0.30, "full", "calibrated"), (30, 10, 0.70, "half", "calibrated"), (30, 10, 0.70, "full", "calibrated"),
+    (10, 3, None, "none", "too sure"), (30, 10, None, "none", "too sure"), (100, 3, None, "none", "too sure"),
 ]
 RETIRED_ROWS = [  # (which retired test, setup); the setup reuses the generators above
     ("student_t", (10, 0.05, 0.05)), ("student_t", (10, 0.05, 0.15)), ("student_t", (30, 0.01, 0.10)),
@@ -93,8 +102,11 @@ def pct(count, runs):
     return round(100.0 * count / runs, 1)
 
 
-def make_independent(rng, n, lo, hi):
-    ps = [round(rng.uniform(lo, hi), 3) for _ in range(n)]
+def make_independent(rng, n, lo, hi, mode=None):
+    if mode == "ends":
+        ps = [rng.choice((lo, hi)) for _ in range(n)]
+    else:
+        ps = [round(rng.uniform(lo, hi), 3) for _ in range(n)]
     return [(p, 1 if rng.random() < p else 0) for p in ps], None
 
 
@@ -118,6 +130,13 @@ def make_power(rng, n, kind):
         elif kind == "extreme":
             p = round(rng.choice([rng.uniform(0.80, 0.95), rng.uniform(0.05, 0.20)]), 2)
             t = 0.5 + 0.3 * (p - 0.5)
+        elif kind == "bands":  # too sure when very sure, not sure enough when mildly sure
+            if rng.random() < 0.5:
+                p = round(rng.uniform(0.80, 0.95), 2)
+                t = p - 0.15
+            else:
+                p = round(rng.uniform(0.55, 0.75), 2)
+                t = p + 0.15
         else:
             p = round(rng.uniform(0.05, 0.95), 2)
             t = expit(kind * math.log(p / (1 - p)))
@@ -142,10 +161,12 @@ def stated_label(lo, hi):
 
 
 def row_false_alarm(i, runs=RUNS):
-    n, lo, hi = FALSE_ALARM_ROWS[i]
-    r = runs if n < 2000 else max(200, runs // 10)
-    a, b, c = tally(lambda rng: make_independent(rng, n, lo, hi), r, 1 + i)
-    return {"n": n, "stated": stated_label(lo, hi), "logs": r, "lean": a, "confidence": b, "either": c}
+    n, lo, hi = FALSE_ALARM_ROWS[i][:3]
+    mode = FALSE_ALARM_ROWS[i][3] if len(FALSE_ALARM_ROWS[i]) > 3 else None
+    r = runs if n < 1000 else max(200, runs // 10)
+    a, b, c = tally(lambda rng: make_independent(rng, n, lo, hi, mode), r, 1 + i)
+    label = "%g%% or %g%%" % (100 * lo, 100 * hi) if mode == "ends" else stated_label(lo, hi)
+    return {"n": n, "stated": label, "logs": r, "lean": a, "confidence": b, "either": c}
 
 
 def row_cluster(i, runs=RUNS):
@@ -186,9 +207,33 @@ def row_detection(i, runs=RUNS):
         who = "comes true at half the stated chance"
     elif kind == "extreme":
         who = "too extreme (90% is really 62%)"
+    elif kind == "bands":
+        who = "too sure above 80%, not sure enough below (15 points each way)"
     else:
         who = "slope %g (%s)" % (kind, "too sure" if kind < 1 else "not sure enough")
     return {"n": n, "kind": kind, "agent": who, "stated": label, "logs": runs, "lean": a, "confidence": b}
+
+
+def row_linked(i, runs=RUNS):
+    """The same logs scored by the plain report and with --cluster batch."""
+    nb, size, p, link, what = LINKED_ROWS[i]
+    rng = random.Random(401 + i)
+    plain = clustered = plain_conf = clustered_conf = 0
+    for _ in range(runs):
+        if what == "calibrated":
+            pairs, cl = make_cluster(rng, nb, size, p, link)
+        else:  # textbook too-sure agent, independent outcomes, forecasts filed in batches
+            pairs, _ = make_power(rng, nb * size, 0.5)
+            cl = ["b%d" % (j // size) for j in range(nb * size)]
+        a, b = flags(pairs)
+        c, d = flags(pairs, cl)
+        plain += a or b
+        clustered += c or d
+        plain_conf += b
+        clustered_conf += d
+    return {"batches": nb, "size": size, "stated": ("%g%%" % (100 * p)) if p else "5–95%", "link": link,
+            "agent": what, "logs": runs, "plain_either": pct(plain, runs), "cluster_either": pct(clustered, runs),
+            "plain_confidence": pct(plain_conf, runs), "cluster_confidence": pct(clustered_conf, runs)}
 
 
 def row_retired(i, runs=RUNS):
@@ -212,7 +257,7 @@ def row_retired(i, runs=RUNS):
 
 SECTIONS = [("false_alarm", row_false_alarm, FALSE_ALARM_ROWS), ("cluster", row_cluster, CLUSTER_ROWS),
             ("looks", row_looks, LOOK_ROWS), ("detection", row_detection, POWER_ROWS),
-            ("retired", row_retired, RETIRED_ROWS)]
+            ("retired", row_retired, RETIRED_ROWS), ("linked", row_linked, LINKED_ROWS)]
 
 
 def run_all(runs=RUNS, progress=None):

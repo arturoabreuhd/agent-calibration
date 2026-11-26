@@ -287,10 +287,16 @@ class TestTamper(TmpCase):
         self.assertEqual(rc, 1)
         self.assertIn("line 5 is not valid JSON", out)
         self.assertNotIn("Traceback", err)
-        for argv in (["report"], ["list"], ["head"]):
+        for argv in (["report"], ["list"]):
             rc, out, err = run_cli("--log", str(self.path), *argv)
             self.assertEqual(rc, 0, argv)
             self.assertNotIn("Traceback", err)
+        rc, out, err = run_cli("--log", str(self.path), "list")
+        self.assertIn("WARNING", err)  # list says the log was cut
+        self.assertIn("fails verification", err)
+        rc, out, err = run_cli("--log", str(self.path), "head")
+        self.assertEqual((rc, out), (1, ""))  # no head is offered for a broken log
+        self.assertIn("fails verification", err)
         rc, out, _ = run_cli("--log", str(self.path), "report")
         self.assertIn("failed verification", out)
         self.assertEqual(len(self.log.state()), 3)

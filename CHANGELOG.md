@@ -13,8 +13,9 @@ A design pass after two rounds of outside reviews: say less, and prove what is s
 - New warnings and refusals: forecasts that said 0% or 100% and were wrong are counted at the top of the report; a probability with more decimal places than the log stores is refused instead of rounded; digits from other scripts are refused; `verify` reports a line with an unknown format number.
 - **ATTACKS.md** lists every attack of the reviews with its status, measured size and tests. `benchmarks/retired.py` keeps the tests of earlier versions only to measure them.
 - The README opens with "What it is / What it is not / Known limits".
+- After a third outside review of this version (ATTACKS.md, A36 on): `list` warns and `head` refuses on a log that fails `verify`; `capture` refuses a forecast repeated in one reply, a claim that wraps onto the next line, and any word starting with "forecast" it cannot read; `salvage` leaves out lines that fail their own hash; `import` warns when a row's outcome differs from the log; a closed pipe is silent; the report gives the ceiling for "at least one flag" next to the worst measured row, and the measured cost of `--cluster`.
 <!-- gen:changelog -->
-- Measured in this version (worst rows of `benchmarks/results.json`): one test on calibrated, independent forecasts 4.4%; at least one of a row's two tests 8.4%; TOO SURE against the textbook too-sure agent fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300.
+- Measured in this version (worst rows of `benchmarks/results.json`): one test on calibrated, independent forecasts 5.0%; at least one of a row's two tests 8.4%; TOO SURE against the textbook too-sure agent fired in 18% of logs of 30 forecasts, 53% of 100 and 95% of 300.
 <!-- /gen:changelog -->
 
 ## 0.3.0 — 2026-11-26

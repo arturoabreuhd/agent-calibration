@@ -18,7 +18,8 @@ Writers take an exclusive lock on the log file (``fcntl.flock`` on POSIX,
 ``msvcrt.locking`` on Windows), so several processes can add forecasts to one
 log at the same time.
 
-Two entry types:
+Three entry types (the third, ``correct``, replaces the outcome of a resolved
+forecast and carries a note):
 
 * ``forecast``: who said it (``agent``, ``model``), the probability (0..1)
   that a yes/no claim comes true, the claim ``text``, optional ``due`` date,
@@ -151,7 +152,7 @@ def parse_text(text) -> str:
         text.encode("utf-8")
     except UnicodeEncodeError:
         raise LogError("the claim text is not valid UTF-8")
-    if re.search(r"[\x00-\x1f\x7f-\x9f]", text):
+    if re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", text):
         raise LogError("the claim text holds a line break or control character; keep it on one line "
                        "of plain text")
     if len(text) > 2000:
@@ -337,6 +338,8 @@ class Log:
         agent = parse_name(agent, "agent", required=True)
         model = parse_name(model, "model", required=False)
         batch = parse_name(batch, "batch", required=False)
+        if isinstance(tags, str):
+            tags = [tags]  # one tag, not one per letter
         clean_tags = sorted({parse_name(t, "tag", required=True) for t in (tags or []) if str(t).strip()})
         if due is not None:
             due = parse_date(due)
@@ -365,6 +368,15 @@ class Log:
         def build(existing, st):
             now = iso(self.clock())
             if not allow_repeat:
+                seen_here = set()
+                for e in prepared:
+                    k = (e["agent"], e["text"], e["probability"])
+                    if k in seen_here and e["source"] == "live":
+                        raise LogError("the same forecast appears twice in this batch (%s said %s: %s). Nothing "
+                                       "was recorded. Remove the repeat (a summary that restates the forecasts?), "
+                                       "or pass --again if it was really asked twice."
+                                       % (e["agent"], "%g%%" % (100 * e["probability"]), e["text"][:80]))
+                    seen_here.add(k)
                 open_keys = {(r["forecast"]["agent"], r["forecast"]["text"], r["forecast"]["probability"]): fid
                              for fid, r in st.items()
                              if r["resolution"] is None and r["forecast"].get("source", "live") == "live"}
@@ -392,7 +404,9 @@ class Log:
 
     @staticmethod
     def _outcome(outcome) -> str:
-        o = (outcome or "").strip().lower()
+        if not isinstance(outcome, str):
+            raise LogError("outcome must be yes, no or void, got %r" % (outcome,))
+        o = outcome.strip().lower()
         o = {"y": "yes", "true": "yes", "n": "no", "false": "no"}.get(o, o)
         if o not in OUTCOMES:
             raise LogError("outcome must be yes, no or void, got %r" % (outcome,))
@@ -440,12 +454,21 @@ class Log:
             return [{"type": "correct", "id": cid, "outcome": outcome, "at": iso(self.clock()), "note": note}]
         return self._write(build)[0]
 
-    def salvage_pairs(self) -> List[Tuple[dict, Optional[dict]]]:
+    def salvage_pairs(self) -> Tuple[List[Tuple[dict, Optional[dict]]], int]:
         """Every well-formed forecast in the readable part of this log, with its
         current outcome, ready for ``write_pairs`` into a new log (as imports:
-        a log that failed verification cannot vouch for when they were written)."""
-        out = []
-        for rec in self.state().values():
+        a log that failed verification cannot vouch for when they were written).
+        Lines that do not match their own hash (edited after they were written)
+        are left out; the second value is how many. Deleted lines, and lines
+        edited and re-hashed, cannot be told apart from honest ones."""
+        out, kept, left_out = [], [], 0
+        for e in self.entries():
+            body = {k: v for k, v in e.items() if k not in ("_line", "_raw")}
+            if e["_raw"] == canonical(body) and body.get("entry_hash") == entry_hash(body):
+                kept.append(e)
+            else:
+                left_out += 1
+        for rec in self._state(kept).values():
             f, r = rec["forecast"], rec["resolution"]
             fields = dict(probability=float(f["probability"]), text=f["text"], agent=f["agent"],
                           model=f.get("model"), due=f.get("due"), tags=f.get("tags") or [],
@@ -454,7 +477,7 @@ class Log:
             if r is not None:
                 res = {"outcome": r["outcome"], "note": r.get("note"), "at": r.get("resolved_at") or r["at"]}
             out.append((fields, res))
-        return out
+        return out, left_out
 
     def _resolution(self, r: dict, said_at: Optional[str]) -> dict:
         res = {"outcome": self._outcome(r["outcome"]), "note": (r.get("note") or "").strip() or None}

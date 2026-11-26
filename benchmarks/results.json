@@ -239,6 +239,24 @@
    "logs": 5000,
    "n": 100,
    "stated": "5–95%"
+  },
+  {
+   "agent": "too sure above 80%, not sure enough below (15 points each way)",
+   "confidence": 6.5,
+   "kind": "bands",
+   "lean": 6.5,
+   "logs": 5000,
+   "n": 100,
+   "stated": "55–75% or 80–95%"
+  },
+  {
+   "agent": "too sure above 80%, not sure enough below (15 points each way)",
+   "confidence": 6.4,
+   "kind": "bands",
+   "lean": 6.4,
+   "logs": 5000,
+   "n": 300,
+   "stated": "55–75% or 80–95%"
   }
  ],
  "false_alarm": [
@@ -345,6 +363,96 @@
    "logs": 500,
    "n": 3000,
    "stated": "0.3%"
+  },
+  {
+   "confidence": 3.5,
+   "either": 7.0,
+   "lean": 3.6,
+   "logs": 5000,
+   "n": 300,
+   "stated": "10% or 90%"
+  },
+  {
+   "confidence": 5.0,
+   "either": 7.4,
+   "lean": 3.0,
+   "logs": 500,
+   "n": 1000,
+   "stated": "10% or 90%"
+  }
+ ],
+ "linked": [
+  {
+   "agent": "calibrated",
+   "batches": 10,
+   "cluster_confidence": 0.9,
+   "cluster_either": 0.9,
+   "link": "full",
+   "logs": 5000,
+   "plain_confidence": 30.2,
+   "plain_either": 30.2,
+   "size": 3,
+   "stated": "30%"
+  },
+  {
+   "agent": "calibrated",
+   "batches": 30,
+   "cluster_confidence": 0.0,
+   "cluster_either": 0.0,
+   "link": "half",
+   "logs": 5000,
+   "plain_confidence": 27.1,
+   "plain_either": 27.1,
+   "size": 10,
+   "stated": "70%"
+  },
+  {
+   "agent": "calibrated",
+   "batches": 30,
+   "cluster_confidence": 2.6,
+   "cluster_either": 2.6,
+   "link": "full",
+   "logs": 5000,
+   "plain_confidence": 56.8,
+   "plain_either": 56.8,
+   "size": 10,
+   "stated": "70%"
+  },
+  {
+   "agent": "too sure",
+   "batches": 10,
+   "cluster_confidence": 3.1,
+   "cluster_either": 3.8,
+   "link": "none",
+   "logs": 5000,
+   "plain_confidence": 19.6,
+   "plain_either": 24.2,
+   "size": 3,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "too sure",
+   "batches": 30,
+   "cluster_confidence": 8.1,
+   "cluster_either": 8.1,
+   "link": "none",
+   "logs": 5000,
+   "plain_confidence": 95.1,
+   "plain_either": 95.6,
+   "size": 10,
+   "stated": "5–95%"
+  },
+  {
+   "agent": "too sure",
+   "batches": 100,
+   "cluster_confidence": 74.3,
+   "cluster_either": 74.5,
+   "link": "none",
+   "logs": 5000,
+   "plain_confidence": 94.7,
+   "plain_either": 95.0,
+   "size": 3,
+   "stated": "5–95%"
   }
  ],
  "looks": [
