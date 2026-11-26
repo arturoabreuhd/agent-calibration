@@ -22,7 +22,7 @@ def collect(log: Log, live_only: bool = False, today: Optional[date] = None) -> 
     today = today or log.clock().date()
     st = log.state()
     scored, counts = [], {"forecasts": 0, "yes": 0, "no": 0, "void": 0, "open": 0,
-                          "open_past_due": 0, "live": 0, "import": 0, "excluded_import": 0}
+                          "open_past_due": 0, "live": 0, "import": 0, "excluded_import": 0, "corrected": 0}
     open_past_due = []
     for fid, rec in st.items():
         f, r = rec["forecast"], rec["resolution"]
@@ -43,6 +43,8 @@ def collect(log: Log, live_only: bool = False, today: Optional[date] = None) -> 
                 open_past_due.append(f)
             continue
         counts[r["outcome"]] += 1
+        if "corrected_from" in rec:
+            counts["corrected"] += 1
         if r["outcome"] in ("yes", "no"):
             scored.append((f, 1 if r["outcome"] == "yes" else 0))
     return {"scored": scored, "counts": counts, "open_past_due": open_past_due}
@@ -114,16 +116,22 @@ HEADER = ("| | n | said (mean) | happened | Brier | Brier, base rate | bias | le
 def markdown(rep: dict) -> str:
     c = rep["counts"]
     out = ["# Agent calibration report", ""]
-    out.append("Log: `%s` · %d forecasts: %d resolved yes/no, %d void, %d still open (%d past their due date)."
-               % (rep["log"], c["forecasts"], c["yes"] + c["no"], c["void"], c["open"], c["open_past_due"]))
+    used = c["forecasts"] - c["excluded_import"]
+    out.append("Log: `%s` · %d forecasts%s: %d resolved yes/no, %d void, %d still open (%d past their due date)."
+               % (rep["log"], used, (" (of %d; imported ones left out)" % c["forecasts"]) if c["excluded_import"] else "",
+                  c["yes"] + c["no"], c["void"], c["open"], c["open_past_due"]))
+    if c["corrected"]:
+        out.append("%d outcome(s) were corrected after first being recorded (`agent-cal correct`); the report "
+                   "uses the corrected outcome." % c["corrected"])
     out.append("Logged live: %d · imported: %d%s."
                % (c["live"], c["import"],
                   " (left out: --live-only)" if c["excluded_import"] else
                   (" (their timing was not checked by this tool)" if c["import"] else "")))
     if rep["cluster"]:
-        out.append("Verdicts allow forecasts with the same `%s` to be fully correlated (--cluster): "
-                   "a conservative normal test. Bias and every other column are still per forecast."
-                   % rep["cluster"])
+        out.append("Verdicts also allow forecasts with the same `%s` to be fully linked (--cluster): each "
+                   "p-value is the larger of the exact test with independent forecasts and with each `%s` "
+                   "decided by one draw. Bias and every other column are still per forecast."
+                   % (rep["cluster"], rep["cluster"]))
     out.append("")
     if c["open_past_due"]:
         out.append("**Warning:** %d forecasts are past their due date and unresolved. Unresolved misses "
@@ -155,7 +163,7 @@ def markdown(rep: dict) -> str:
             out.append("A forecast with several tags is counted in each of them.")
         if tested > 1:
             out.append("%d rows here have verdicts, %d tests in all. Each flags a calibrated row at most 5%% of "
-                       "the time, so up to %.2f flags here could come from chance alone." % (tested, 2 * tested, 0.1 * tested))
+                       "the time, so on average up to %.2f flags here could come from chance alone." % (tested, 2 * tested, 0.1 * tested))
         out.append("")
     out += ["## Reliability (all resolved forecasts)", "",
             "Bins include their lower edge, not their upper one (20% falls in 20%–40%).", "",
@@ -175,7 +183,7 @@ def markdown(rep: dict) -> str:
             "came true as often, in total, as the probabilities said. It depends on wording: \"tests pass: 90%%\" "
             "and \"tests fail: 10%%\" lean opposite ways. No verdict under %d." % MIN_N_FOR_VERDICT,
             "- **confidence**: the same test after folding each forecast to the side the agent favoured "
-            "(40%% that X happens = 60%% that it does not). **sure**: average confidence in the favoured side; "
+            "(40% that X happens = 60% that it does not). **sure**: average confidence in the favoured side; "
             "**right**: how often that side happened. TOO SURE means too extreme (overconfident); it does not "
             "depend on wording. Neither verdict replaces the reliability table.",
             "- Forecasts whose outcomes are linked (the same question, or several results of one run) are "

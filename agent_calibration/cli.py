@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ def _log(args) -> Log:
 def cmd_add(args):
     log = _log(args)
     e = log.add(args.probability, args.text, agent=args.agent, model=args.model, due=args.due,
+                allow_repeat=args.again,
                 tags=args.tag or [], batch=args.batch)
     if args.quiet:
         print(e["id"])
@@ -31,7 +33,7 @@ def cmd_add(args):
 
 
 def cmd_capture(args):
-    src = sys.stdin.read() if args.file == "-" else _read_text(args.file)
+    src = sys.stdin.buffer.read().decode("utf-8") if args.file == "-" else _read_text(args.file)
     where = "standard input" if args.file == "-" else args.file
     found, problems = parse_forecast_lines(src)
     if problems:
@@ -44,7 +46,7 @@ def cmd_capture(args):
     log = _log(args)
     written = log.add_many([dict(probability=f["probability"], text=f["text"], agent=args.agent,
                                  model=args.model, due=args.due, tags=args.tag or [], batch=args.batch)
-                            for f in found])
+                            for f in found], allow_repeat=args.again)
     for e in written:
         print("%s  %s said %.0f%%: %s" % (e["id"], e["agent"], 100 * e["probability"], e["text"]))
     print("%d forecast(s) recorded from %s." % (len(written), where))
@@ -107,6 +109,29 @@ def cmd_report(args):
         sys.stdout.write(text)
 
 
+def cmd_correct(args):
+    log = _log(args)
+    e = log.correct(args.id, args.outcome, note=args.note)
+    print("%s corrected to %s (the first outcome stays in the log; the report counts corrections)"
+          % (e["id"], e["outcome"]))
+
+
+def cmd_salvage(args):
+    old = _log(args)
+    pairs = old.salvage_pairs()
+    if not pairs:
+        raise LogError("no readable forecasts in %s" % old.path)
+    new = Log(args.to)
+    if new.path.exists():
+        raise LogError("%s already exists; salvage writes a new log" % new.path)
+    if new.path.resolve() == old.path.resolve():
+        raise LogError("--to must be a new file, not the log being salvaged")
+    written = new.write_pairs(pairs)
+    n_open = sum(1 for _, r in pairs if r is None)
+    print("copied %d forecast(s) (%d still open) from the readable part of %s into %s, marked "
+          "source=import. %s is left as it was." % (len(written), n_open, old.path, new.path, old.path))
+
+
 def cmd_head(args):
     print(_log(args).head())
     print("Save this somewhere the log's writers cannot change (a message, a commit, a seal). "
@@ -135,9 +160,11 @@ def cmd_import(args):
         res = import_seal(log, args.seal, dry_run=args.dry_run)
     else:
         res = import_csv(log, args.csv, dry_run=args.dry_run)
-    print("%s %d forecast(s)%s; skipped %d already imported" % (
-        "would import" if args.dry_run else "imported", res["imported"],
-        "" if args.dry_run else " into %s, marked source=import" % log.path, res["skipped_duplicates"]))
+    print("%s %d new forecast(s)%s; %s %d outcome(s) for open forecasts imported earlier; "
+          "%d row(s) were already in the log and left as they are" % (
+              "would import" if args.dry_run else "imported", res["imported"],
+              "" if args.dry_run else " into %s, marked source=import" % log.path,
+              "would record" if args.dry_run else "recorded", res["resolved_existing"], res["already_in_log"]))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -166,11 +193,15 @@ def build_parser() -> argparse.ArgumentParser:
     who(p)
     p.add_argument("--json", action="store_true")
     p.add_argument("--quiet", action="store_true", help="print only the new id")
+    p.add_argument("--again", action="store_true",
+                   help="record it even if the same agent has the same claim and probability open")
     p.set_defaults(fn=cmd_add)
 
     p = sub.add_parser("capture", help="record every 'FORECAST: 40%% | claim' line in a file or stdin")
     p.add_argument("file", help="text file, or - for standard input")
     who(p)
+    p.add_argument("--again", action="store_true",
+                   help="record lines even if the same forecast is already open (a real repeat)")
     p.set_defaults(fn=cmd_capture)
 
     p = sub.add_parser("resolve", help="record the outcome of a forecast")
@@ -202,6 +233,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("head", help="print SEQ:HASH of the last entry, to save outside the log")
     p.set_defaults(fn=cmd_head)
 
+    p = sub.add_parser("correct", help="replace a wrong outcome (the first one stays in the log)")
+    p.add_argument("id")
+    p.add_argument("outcome", help="yes, no or void")
+    p.add_argument("--note", required=True, help="why the first outcome was wrong")
+    p.set_defaults(fn=cmd_correct)
+
+    p = sub.add_parser("salvage", help="copy the readable forecasts of a broken log into a new log")
+    p.add_argument("--to", required=True, help="path of the new log (must not exist)")
+    p.set_defaults(fn=cmd_salvage)
+
     p = sub.add_parser("import", help="bring in forecasts from a CSV or a seal sealbook (marked imported)")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--csv", help="CSV with agent, probability, text, outcome, said_at (+ optional columns)")
@@ -225,10 +266,17 @@ def main(argv=None) -> int:
     except LogError as exc:
         print("agent-cal: error: %s" % exc, file=sys.stderr)
         return 1
+    except BrokenPipeError:  # e.g. piped into head
+        try:
+            sys.stdout = open(os.devnull, "w")
+        except OSError:
+            pass
+        return 0
     except OSError as exc:  # unreadable log, missing folder for --out, full disk...
         print("agent-cal: error: %s: %s" % (exc.strerror or exc.__class__.__name__,
                                             exc.filename or ""), file=sys.stderr)
         return 1
-    except BrokenPipeError:
-        return 0
+    except UnicodeError:
+        print("agent-cal: error: the input is not valid UTF-8 text", file=sys.stderr)
+        return 1
     return rc or 0

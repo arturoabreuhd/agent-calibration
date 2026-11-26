@@ -19,7 +19,7 @@ Run it with the launcher next to this file (needs only `python3` 3.9+):
 
 If `agent-cal --version` prints the same version as the launcher, plain
 `agent-cal` is the same tool. The log is `./agent-calibration.jsonl` unless
-`--log PATH` (before the command) or `$AGENT_CAL_LOG` says otherwise. When
+`--log PATH` (before or after the command name) or `$AGENT_CAL_LOG` says otherwise. When
 subagents work in other folders or worktrees, give everyone the same
 **absolute** path, or each folder gets its own log.
 
@@ -81,7 +81,9 @@ Or one at a time: `agent-cal add 30% "the patch fixes the failing test" --agent 
 `capture` reads these lines inside lists, headings, quotes, backticks and
 tables. If any line with `FORECAST` cannot be read, it lists the line and
 records **nothing**; fix the reply (or ask the agent for a number) and run the
-same capture again. Several subagents can write to one log at the same time.
+same capture again. It refuses anything that is not one number: `>90%`,
+`~40%`, `-40%`, ranges, two FORECASTs on one line. Ask the agent for a single
+probability; do not pick one for it. Several subagents can write to one log at the same time.
 
 ## Resolving
 
@@ -100,9 +102,15 @@ agent-cal resolve <id> void --note "the task was cancelled before it ran"
 - A forecast recorded by mistake (wrong agent, wrong text): resolve it `void`
   with a note saying why, and record the right one. Never delete, edit or
   recreate the log file, even a new one.
-- A resolution cannot be changed through the tool. If one is wrong, tell the
-  user; never edit the file. If `verify` fails, `add` and `resolve` refuse to
-  write: tell the user, keep the broken file, and start a new log.
+- A wrong outcome is fixed with `agent-cal correct <id> yes|no|void --note
+  "why"`: the first outcome stays in the log and the report counts
+  corrections. Never edit the file.
+- If `verify` fails, `add` and `resolve` refuse to write. Tell the user; keep
+  the broken file; `agent-cal salvage --to new.jsonl` copies its readable
+  forecasts (open ones included) into a new log, marked as imported.
+- If `add` or `capture` says the same forecast is already open, the command
+  probably ran twice; do not pass `--again` unless the agent really asked the
+  same question again.
 
 ## Reporting
 
@@ -127,8 +135,13 @@ When you read a report to the user, say:
     "TOO SURE" = the favoured side happened significantly less often than the
     agent's confidence (overconfident in the usual sense: too extreme). It does
     not depend on wording. Quote its "sure" and "right" numbers.
-  - "no clear …" is **not** "calibrated": with few forecasts both tests miss
-    real problems often. Check the reliability table too;
+  - "no clear …" is **not** "calibrated": both tests have low power. Against
+    the textbook overconfident agent (log-odds slope 0.5) the confidence test
+    flags only about 1 log in 5 at 30 forecasts and about half at 100. Check
+    the reliability table too;
+  - a calibrated row shows at least one of the two flags more often than 5%
+    (up to about 9% when probabilities are spread out), because it is tested
+    twice;
 - whether Brier beats the base-rate column; if not, one fixed number would
   have done better than the agent's probabilities;
 - that with several rows, some can be flagged by chance (the report says how
@@ -137,6 +150,13 @@ When you read a report to the user, say:
   evidence of calibration;
 - if `--cluster batch` was used, that it assumes the worst case (each batch
   decided by one coin), so it is strict.
+
+Read the report at points decided in advance (for example every 30 new
+resolutions), not after every resolution: looking again and again until
+something is flagged raises the chance of a false flag far above 5% (about 1
+in 5 calibrated agents by 100 forecasts, if checked after every resolution).
+If LEANS YES/NO appears together with TOO SURE, say that the lean may come
+from being too sure, not from a real lean.
 
 When the user asks "are my agents overconfident?", answer from the
 **confidence** verdict and the reliability table; answer "do they run too

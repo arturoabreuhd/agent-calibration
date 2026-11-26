@@ -142,6 +142,13 @@ def parse_text(text) -> str:
     if not text:
         raise LogError("the claim text is empty: say what will or will not happen, "
                        "for example \"all tests in tests/ pass on the first run\"")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise LogError("the claim text is not valid UTF-8")
+    if re.search(r"[\x00-\x1f\x7f-\x9f]", text):
+        raise LogError("the claim text holds a line break or control character; keep it on one line "
+                       "of plain text")
     if len(text) > 2000:
         raise LogError("claim text is %d characters; keep it under 2000" % len(text))
     return text
@@ -160,11 +167,16 @@ def well_formed(e: dict) -> bool:
     """Enough structure for reading (state, report). verify says what is wrong."""
     if not isinstance(e.get("id"), str):
         return False
+    if not isinstance(e.get("at"), str):
+        return False
     if e.get("type") == "forecast":
         p = e.get("probability")
+        tags = e.get("tags", [])
         return (isinstance(p, (int, float)) and not isinstance(p, bool) and 0 <= p <= 1
-                and isinstance(e.get("text"), str) and isinstance(e.get("agent"), str))
-    if e.get("type") == "resolve":
+                and isinstance(e.get("text"), str) and isinstance(e.get("agent"), str)
+                and all(isinstance(e.get(k), (str, type(None))) for k in ("model", "batch", "due", "source"))
+                and isinstance(tags, list) and all(isinstance(t, str) for t in tags))
+    if e.get("type") in ("resolve", "correct"):
         return e.get("outcome") in OUTCOMES
     return False
 
@@ -203,30 +215,40 @@ class Log:
     def exists(self) -> bool:
         return self.path.is_file()
 
-    def _parse(self, data: bytes) -> List[dict]:
-        out = []
-        for n, line in enumerate(data.split(b"\n"), 1):
+    def _parse(self, data: bytes) -> Tuple[List[dict], List[str]]:
+        """The longest readable prefix of the log, and the problems that cut it.
+        A line that is not a JSON object (a torn write, junk) ends the readable
+        part; nothing after it is used."""
+        out, problems = [], []
+        lines = data.split(b"\n")
+        for n, line in enumerate(lines, 1):
             if not line.strip():
                 continue
             try:
                 e = json.loads(line.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise LogError("%s line %d is not valid JSON (%s). Was it edited by hand?"
-                               % (self.path, n, exc))
-            if not isinstance(e, dict):
-                raise LogError("%s line %d is not a JSON object" % (self.path, n))
+                if not isinstance(e, dict):
+                    raise ValueError("not a JSON object")
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                rest = sum(1 for x in lines[n:] if x.strip())
+                problems.append("line %d is not valid JSON (%s); it and the %d line(s) after it are not "
+                                "read. Was the file edited by hand or cut off?" % (n, str(exc)[:80], rest))
+                break
             e["_line"] = n
             e["_raw"] = line
             out.append(e)
-        return out
+        return out, problems
 
-    def entries(self) -> List[dict]:
+    def _read(self) -> Tuple[List[dict], List[str]]:
         if self.path.is_dir():
             raise LogError("%s is a folder; --log needs a file path" % self.path)
         if not self.path.exists():
             raise LogError("no log at %s. Record a forecast first (agent-cal add ...), "
                            "or point to a log with --log PATH or $AGENT_CAL_LOG." % self.path)
         return self._parse(self.path.read_bytes())
+
+    def entries(self) -> List[dict]:
+        """Readable entries (see ``_parse``); ``verify`` reports what was cut."""
+        return self._read()[0]
 
     @staticmethod
     def _state(entries: List[dict]) -> Dict[str, dict]:
@@ -237,6 +259,10 @@ class Log:
             if e["type"] == "forecast" and e["id"] not in st:
                 st[e["id"]] = {"forecast": e, "resolution": None}
             elif e["type"] == "resolve" and e["id"] in st and st[e["id"]]["resolution"] is None:
+                st[e["id"]]["resolution"] = e
+            elif e["type"] == "correct" and e["id"] in st and st[e["id"]]["resolution"] is not None:
+                # a correction replaces the outcome; the original stays in the chain
+                st[e["id"]]["corrected_from"] = st[e["id"]]["resolution"]["outcome"]
                 st[e["id"]]["resolution"] = e
         return st
 
@@ -274,8 +300,8 @@ class Log:
         with _locked(self.path) as fh:
             fh.seek(0)
             data = fh.read()
-            existing = self._parse(data)
-            problems = self._verify(existing)
+            existing, unreadable = self._parse(data)
+            problems = unreadable + self._verify(existing)
             if problems:
                 raise LogError("%s fails verification (%s), so nothing was written. Run "
                                "'agent-cal verify' to see every problem." % (self.path, problems[0]))
@@ -323,14 +349,26 @@ class Log:
             entry["said_at"] = iso(said)
         return entry
 
-    def add_many(self, items: List[dict]) -> List[dict]:
+    def add_many(self, items: List[dict], allow_repeat: bool = False) -> List[dict]:
         """Validate every forecast first; write all of them or none.
         Each item: probability, text, agent, and optional model, due, tags,
-        batch, source, at."""
+        batch, source, at. Unless ``allow_repeat``, a forecast identical to one
+        still open (same agent, text and probability) is refused, so retrying a
+        command that already worked does not record it twice."""
         prepared = [self._forecast_entry(**it) for it in items]
 
         def build(existing, st):
             now = iso(self.clock())
+            if not allow_repeat:
+                open_keys = {(r["forecast"]["agent"], r["forecast"]["text"], r["forecast"]["probability"]): fid
+                             for fid, r in st.items()
+                             if r["resolution"] is None and r["forecast"].get("source", "live") == "live"}
+                for e in prepared:
+                    k = (e["agent"], e["text"], e["probability"])
+                    if k in open_keys:
+                        raise LogError("%s already has this forecast open (id %s: %s said %s). Nothing was "
+                                       "recorded. If it is really asked again, pass --again."
+                                       % (self.path, open_keys[k], e["agent"], "%g%%" % (100 * e["probability"])))
             out = []
             for e in prepared:
                 fid = self.new_id()
@@ -342,9 +380,10 @@ class Log:
 
     def add(self, probability, text: str, agent: str, model: Optional[str] = None,
             due: Optional[str] = None, tags: Iterable[str] = (), batch: Optional[str] = None,
-            source: str = "live", at: Optional[str] = None) -> dict:
+            source: str = "live", at: Optional[str] = None, allow_repeat: bool = False) -> dict:
         return self.add_many([dict(probability=probability, text=text, agent=agent, model=model,
-                                   due=due, tags=tags, batch=batch, source=source, at=at)])[0]
+                                   due=due, tags=tags, batch=batch, source=source, at=at)],
+                             allow_repeat=allow_repeat)[0]
 
     @staticmethod
     def _outcome(outcome) -> str:
@@ -358,6 +397,7 @@ class Log:
                 at: Optional[str] = None) -> dict:
         outcome = self._outcome(outcome)
         when = parse_iso(at) if at is not None else None
+        self.entries()  # a clear error, and no empty file, when the log does not exist
 
         def build(existing, st):
             cid = self._find(st, fid, self.path)
@@ -376,22 +416,62 @@ class Log:
             return [entry]
         return self._write(build)[0]
 
-    def write_pairs(self, pairs: List[Tuple[dict, Optional[dict]]]) -> List[dict]:
-        """Imports: forecasts with their optional resolutions, validated first,
-        written all at once or not at all. Each resolution dict: outcome,
-        note, at (resolved_at)."""
+    def correct(self, fid: str, outcome: str, note: str) -> dict:
+        """Replace a resolved forecast's outcome by appending a correction. The
+        original resolution stays in the log; the report counts corrections."""
+        outcome = self._outcome(outcome)
+        note = (note or "").strip()
+        if not note:
+            raise LogError("a correction needs --note saying why the first outcome was wrong")
+        self.entries()
+
+        def build(existing, st):
+            cid = self._find(st, fid, self.path)
+            rec = st[cid]
+            if rec["resolution"] is None:
+                raise LogError("forecast %s is not resolved yet; use 'resolve'" % cid)
+            if rec["resolution"]["outcome"] == outcome:
+                raise LogError("forecast %s is already %s" % (cid, outcome))
+            return [{"type": "correct", "id": cid, "outcome": outcome, "at": iso(self.clock()), "note": note}]
+        return self._write(build)[0]
+
+    def salvage_pairs(self) -> List[Tuple[dict, Optional[dict]]]:
+        """Every well-formed forecast in the readable part of this log, with its
+        current outcome, ready for ``write_pairs`` into a new log (as imports:
+        a log that failed verification cannot vouch for when they were written)."""
+        out = []
+        for rec in self.state().values():
+            f, r = rec["forecast"], rec["resolution"]
+            fields = dict(probability=float(f["probability"]), text=f["text"], agent=f["agent"],
+                          model=f.get("model"), due=f.get("due"), tags=f.get("tags") or [],
+                          batch=f.get("batch"), source="import", at=f.get("said_at") or f["at"])
+            res = None
+            if r is not None:
+                res = {"outcome": r["outcome"], "note": r.get("note"), "at": r.get("resolved_at") or r["at"]}
+            out.append((fields, res))
+        return out
+
+    def _resolution(self, r: dict, said_at: Optional[str]) -> dict:
+        res = {"outcome": self._outcome(r["outcome"]), "note": (r.get("note") or "").strip() or None}
+        if r.get("at"):
+            w = parse_iso(r["at"])
+            if said_at and w < parse_iso(said_at):
+                raise LogError("resolved_at %s is before it was said (%s)" % (r["at"], said_at))
+            if w > self.clock():
+                raise LogError("resolved_at %s is in the future" % r["at"])
+            res["resolved_at"] = iso(w)
+        return res
+
+    def write_pairs(self, pairs: List[Tuple[dict, Optional[dict]]],
+                    outcomes: List[Tuple[str, dict]] = ()) -> List[dict]:
+        """Imports: new forecasts with their optional resolutions, plus
+        outcomes for forecasts already in the log and still open (id,
+        resolution). Validated first, written all at once or not at all. Each
+        resolution dict: outcome, note, at (resolved_at)."""
         prepared = []
         for f, r in pairs:
             e = self._forecast_entry(**f)
-            res = None
-            if r is not None:
-                res = {"outcome": self._outcome(r["outcome"]), "note": (r.get("note") or "").strip() or None}
-                if r.get("at"):
-                    w = parse_iso(r["at"])
-                    if e.get("said_at") and w < parse_iso(e["said_at"]):
-                        raise LogError("resolved_at %s is before it was said (%s)" % (r["at"], e["said_at"]))
-                    res["resolved_at"] = iso(w)
-            prepared.append((e, res))
+            prepared.append((e, self._resolution(r, e.get("said_at")) if r is not None else None))
 
         def build(existing, st):
             now = iso(self.clock())
@@ -404,6 +484,12 @@ class Log:
                 out.append(dict(e, id=fid, at=now))
                 if res is not None:
                     out.append(dict(res, type="resolve", id=fid, at=now))
+            for fid, r in outcomes:
+                rec = st.get(fid)
+                if rec is None or rec["resolution"] is not None:
+                    raise LogError("forecast %s changed while importing; run the import again" % fid)
+                res = self._resolution(r, rec["forecast"].get("said_at"))
+                out.append(dict(res, type="resolve", id=fid, at=now))
             return out
         written = self._write(build)
         return [e for e in written if e["type"] == "forecast"]
@@ -412,8 +498,8 @@ class Log:
     def verify(self, head: Optional[str] = None) -> List[str]:
         """Problems found, empty if none. With ``head`` (SEQ:HASH saved
         earlier), also fails if that entry is no longer in the log."""
-        entries = self.entries()
-        problems = self._verify(entries)
+        entries, unreadable = self._read()
+        problems = unreadable + self._verify(entries)
         if head is not None:
             m = re.fullmatch(r"(\d+):([0-9a-f]{64})", head.strip())
             if not m:
@@ -470,6 +556,13 @@ class Log:
                     problems.append("%s resolves %s a second time" % (where, cid))
                 else:
                     seen[cid] = True
+                if body.get("outcome") not in OUTCOMES:
+                    problems.append("%s has outcome %r (expected yes, no or void)" % (where, body.get("outcome")))
+            elif t == "correct":
+                if not seen.get(cid):
+                    problems.append("%s corrects %s, which has no earlier resolution" % (where, cid))
+                if not (isinstance(body.get("note"), str) and body["note"].strip()):
+                    problems.append("%s is a correction without a note saying why" % where)
                 if body.get("outcome") not in OUTCOMES:
                     problems.append("%s has outcome %r (expected yes, no or void)" % (where, body.get("outcome")))
             else:

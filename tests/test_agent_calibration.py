@@ -19,8 +19,8 @@ from agent_calibration.cli import main  # noqa: E402
 from agent_calibration.importers import import_csv, import_seal, parse_forecast_lines  # noqa: E402
 from agent_calibration.log import Log, LogError, entry_hash, canonical, parse_probability  # noqa: E402
 from agent_calibration.report import build, markdown  # noqa: E402
-from agent_calibration.score import (ALPHA, brier, calibration_test, poisson_binomial,  # noqa: E402
-                                     reliability_table, summarize, wilson)
+from agent_calibration.score import (ALPHA, brier, calibration_test, count_distribution,  # noqa: E402
+                                     poisson_binomial, reliability_table, summarize, wilson)
 
 
 class Clock:
@@ -115,6 +115,56 @@ class TestLog(TmpCase):
         self.log.add(0.3, "y", agent="a")
         self.assertEqual(self.log.verify(), [])
         self.assertEqual(len(self.log.entries()), 2)
+
+
+class TestRepairs(TmpCase):
+    def test_correct_keeps_the_first_outcome_and_is_counted(self):
+        f = self.log.add(0.3, "x", agent="a")
+        self.log.resolve(f["id"], "yes")
+        with self.assertRaises(LogError):
+            self.log.correct(f["id"], "no", note="")
+        self.log.correct(f["id"], "no", note="misread the CI page")
+        self.assertEqual(self.log.verify(), [])
+        rec = self.log.state()[f["id"]]
+        self.assertEqual((rec["resolution"]["outcome"], rec["corrected_from"]), ("no", "yes"))
+        rep = build(self.log)
+        self.assertEqual((rep["counts"]["corrected"], rep["overall"]["hits"]), (1, 0))
+        self.assertIn("were corrected", markdown(rep))
+        types = [e["type"] for e in self.log.entries()]
+        self.assertEqual(types, ["forecast", "resolve", "correct"])
+
+    def test_correct_needs_a_resolution(self):
+        f = self.log.add(0.3, "x", agent="a")
+        with self.assertRaises(LogError):
+            self.log.correct(f["id"], "no", note="why")
+
+    def test_salvage_copies_the_readable_part_into_a_new_log(self):
+        a = self.log.add(0.3, "open one", agent="a")
+        b = self.log.add(0.6, "resolved one", agent="a")
+        self.log.resolve(b["id"], "no")
+        with self.path.open("ab") as fh:
+            fh.write(b'{"torn')
+        new = self.dir / "new.jsonl"
+        rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        self.assertEqual(rc, 0, err)
+        rep = build(Log(new))
+        self.assertEqual((rep["counts"]["forecasts"], rep["counts"]["open"], rep["counts"]["import"]), (2, 1, 2))
+        self.assertEqual(Log(new).verify(), [])
+        rc, _, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
+        self.assertEqual(rc, 1)  # never overwrites
+
+    def test_retrying_add_or_capture_does_not_duplicate(self):
+        self.log.add(0.3, "x", agent="a")
+        with self.assertRaises(LogError):
+            self.log.add(0.3, "x", agent="a")
+        self.log.add(0.3, "x", agent="a", allow_repeat=True)
+        src = self.dir / "r.txt"
+        src.write_text("FORECAST: 30% | ok\nFORECAST: 40% | second\n")
+        self.assertEqual(run_cli("--log", str(self.path), "capture", str(src), "--agent", "b")[0], 0)
+        rc, _, err = run_cli("--log", str(self.path), "capture", str(src), "--agent", "b")
+        self.assertEqual(rc, 1)
+        self.assertIn("--again", err)
+        self.assertEqual(len(self.log.state()), 4)
 
 
 class TestConcurrency(TmpCase):
@@ -228,14 +278,24 @@ class TestTamper(TmpCase):
             self.assertIn("failed verification", out)
             self.path.write_bytes(good)
 
-    def test_garbage_line_is_a_clear_error(self):
+    def test_torn_line_keeps_the_readable_prefix(self):
         self.fill()
-        with self.path.open("a") as fh:
-            fh.write("not json\n")
-        rc, _, err = run_cli("--log", str(self.path), "verify")
+        good = self.path.read_bytes()
+        last = good.splitlines()[-1]
+        self.path.write_bytes(good + last[:57] + b"\n")  # a write cut off half way
+        rc, out, err = run_cli("--log", str(self.path), "verify")
         self.assertEqual(rc, 1)
-        self.assertIn("line 5 is not valid JSON", err)
+        self.assertIn("line 5 is not valid JSON", out)
         self.assertNotIn("Traceback", err)
+        for argv in (["report"], ["list"], ["head"]):
+            rc, out, err = run_cli("--log", str(self.path), *argv)
+            self.assertEqual(rc, 0, argv)
+            self.assertNotIn("Traceback", err)
+        rc, out, _ = run_cli("--log", str(self.path), "report")
+        self.assertIn("failed verification", out)
+        self.assertEqual(len(self.log.state()), 3)
+        rc, _, err = run_cli("--log", str(self.path), "add", "30%", "x", "--agent", "a")
+        self.assertEqual(rc, 1)  # writes stay refused
 
 
 class TestScore(unittest.TestCase):
@@ -329,6 +389,37 @@ class TestScore(unittest.TestCase):
                 flagged += s["confidence_p_value"] < ALPHA
             self.assertLessEqual(flagged / runs, 0.05, (n, lo, hi))
 
+    def test_trimmed_distribution_matches_the_full_one(self):
+        rng = random.Random(1)
+        ps = [rng.random() for _ in range(300)]
+        off, d = count_distribution([[p] for p in ps])
+        full = poisson_binomial(ps)
+        self.assertLess(max(abs(full[off + i] - x) for i, x in enumerate(d)), 1e-15)
+
+    def test_large_logs_stay_exact(self):
+        """Above 2,000 forecasts the test used to switch to a normal approximation (6.9% false alarms)."""
+        rng = random.Random(21)
+        runs, flagged = 600, 0
+        for _ in range(runs):
+            pairs = [(0.002, 1 if rng.random() < 0.002 else 0) for _ in range(2001)]
+            flagged += calibration_test(pairs)["p_value"] < ALPHA
+        self.assertLessEqual(flagged / runs, 0.05)
+        self.assertEqual(calibration_test([(0.5, 1)] * 2500 + [(0.5, 0)] * 2500)["method"], "exact Poisson-binomial")
+
+    def test_clustered_false_alarms_in_the_reviewers_setups(self):
+        """Fully linked batches: 4x10 at 30%, 5x10 at 10%, 10x3 at 30% (were 7.7-8.5%)."""
+        for nb, size, p, seed in [(4, 10, 0.3, 31), (5, 10, 0.1, 32), (10, 3, 0.3, 33), (4, 10, 0.7, 34)]:
+            rng = random.Random(seed)
+            runs, flagged = 2000, 0
+            for _ in range(runs):
+                pairs, cl = [], []
+                for b in range(nb):
+                    o = 1 if rng.random() < p else 0
+                    pairs += [(p, o)] * size
+                    cl += ["b%d" % b] * size
+                flagged += calibration_test(pairs, cl)["p_value"] < ALPHA
+            self.assertLessEqual(flagged / runs, 0.05, (nb, size, p))
+
     def test_clustered_false_alarm_rate_with_fully_linked_batches(self):
         """Batches of 5 whose outcomes are identical (one coin per batch)."""
         rng = random.Random(9)
@@ -342,6 +433,23 @@ class TestScore(unittest.TestCase):
                 cl += ["b%d" % b] * 5
             flagged += calibration_test(pairs, cl)["p_value"] < ALPHA
         self.assertLessEqual(flagged / runs, 0.05)
+
+    def test_cluster_verdict_needs_ten_clusters(self):
+        pairs = [(0.05, 1)] * 5 + [(0.05, 0)] * 5
+        cl = ["r1"] * 5 + ["r2"] * 5
+        s = summarize(pairs, cl)
+        self.assertIn("2 clusters", s["verdict"])
+        self.assertIn("2 clusters", s["confidence_verdict"])
+        self.assertIn("LEANS NO", summarize(pairs)["verdict"])  # without --cluster it is flagged
+
+    def test_lean_flag_next_to_too_sure_carries_a_caveat(self):
+        pairs = [(0.9, i % 2) for i in range(30)] + [(0.1, 0)] * 2 + [(0.6, 0)] * 8
+        s = summarize(pairs)
+        self.assertIn("TOO SURE", s["confidence_verdict"])
+        if s["verdict"].startswith("LEANS"):
+            self.assertIn("also TOO SURE", s["verdict"])
+        s = summarize([(0.4, 0)] * 10)
+        self.assertNotIn("also TOO SURE", s["verdict"])
 
     def test_cluster_keeps_bias_per_forecast(self):
         pairs = [(0.8, 0)] * 12 + [(0.8, 1)] * 8 + [(0.5, 1)] * 7 + [(0.5, 0)] * 3 + [(0.6, 1)] * 2
@@ -427,6 +535,18 @@ class TestCapture(unittest.TestCase):
         self.assertEqual(got[5]["text"], "backticks")
         self.assertEqual(got[9]["text"], "table")
 
+    def test_hedged_or_double_forecasts_are_refused(self):
+        for bad in ["FORECAST: >90% | the suite passes", "FORECAST: <10% | x", "FORECAST: \u226580% | x",
+                    "FORECAST: ~40% | x", "FORECAST: -40% | x", "FORECAST: +40% | x",
+                    "FORECAST: 40% | a; FORECAST: 30% | b"]:
+            got, problems = parse_forecast_lines(bad)
+            self.assertEqual(got, [], bad)
+            self.assertEqual(len(problems), 1, bad)
+        got, _ = parse_forecast_lines("| FORECAST: 42% | claim | reviewer |")
+        self.assertEqual(got[0]["text"], "claim")
+        got, _ = parse_forecast_lines("FORECAST - 60% | spaced dash")
+        self.assertEqual(got[0]["probability"], 0.6)
+
     def test_unreadable_forecast_lines_are_reported(self):
         for bad in ["FORECAST: 40% tests pass", "FORECAST: high | x", "FORECAST: 40 | x", "FORECAST: 1 | x",
                     "FORECAST: 20% | "]:
@@ -491,8 +611,40 @@ class TestImport(TmpCase):
                             ["a", "m", "60%", "y", "no", "2026-01-01T10:00:00Z", "", ""]])
         self.assertEqual(import_csv(self.log, p)["imported"], 2)
         res = import_csv(self.log, p)
-        self.assertEqual((res["imported"], res["skipped_duplicates"]), (0, 2))
+        self.assertEqual((res["imported"], res["already_in_log"]), (0, 2))
         self.assertEqual(build(self.log)["overall"]["n"], 2)
+
+    def test_identical_rows_in_one_file_are_all_kept(self):
+        row = ["a", "m", "40%", "the build passes", "yes", "2026-01-01T10:00:00Z", "", ""]
+        p = self.write_csv([self.HEAD, row, row[:4] + ["no"] + row[5:]])
+        self.assertEqual(import_csv(self.log, p)["imported"], 2)
+        self.assertEqual(build(self.log)["overall"]["n"], 2)
+        self.assertEqual(import_csv(self.log, p)["already_in_log"], 2)  # and a re-run still adds nothing
+
+    def test_reimport_with_outcomes_resolves_open_forecasts(self):
+        p = self.write_csv([self.HEAD, ["a", "m", "40%", "x", "", "2026-01-01T10:00:00Z", "", ""]])
+        import_csv(self.log, p)
+        self.assertEqual(build(self.log)["counts"]["open"], 1)
+        p = self.write_csv([self.HEAD, ["a", "m", "40%", "x", "no", "2026-01-01T10:00:00Z", "", ""]])
+        res = import_csv(self.log, p)
+        self.assertEqual((res["imported"], res["resolved_existing"]), (0, 1))
+        self.assertEqual(build(self.log)["overall"]["n"], 1)
+        self.assertEqual(self.log.verify(), [])
+
+    def test_quoted_newline_and_future_resolution_are_refused(self):
+        p = self.write_csv(None, raw='agent,probability,text,outcome,said_at\na,40%,"line one\nline two",no,'
+                                     '2026-01-01T10:00:00Z\n')
+        with self.assertRaises(LogError):
+            import_csv(self.log, p)
+        p = self.write_csv([self.HEAD + ["resolved_at"],
+                            ["a", "m", "0.4", "x", "no", "2026-01-01T10:00:00Z", "", "", "2031-01-01T10:00:00Z"]])
+        with self.assertRaises(LogError) as cm:
+            import_csv(self.log, p)
+        self.assertIn("future", str(cm.exception))
+
+    def test_semicolons_in_text_do_not_fool_the_delimiter(self):
+        p = self.write_csv([self.HEAD, ["a", "m", "40%", "a; b; c; d", "no", "2026-01-01T10:00:00Z", "", "t1;t2;t3"]])
+        self.assertEqual(import_csv(self.log, p)["imported"], 1)
 
     def test_future_said_at_refused(self):
         p = self.write_csv([self.HEAD, ["a", "m", "60%", "x", "yes", "2031-01-01T10:00:00Z", "", ""]])
@@ -540,6 +692,13 @@ class TestImport(TmpCase):
         self.assertIn("before it was said", str(cm.exception))
         self.assertFalse(self.path.exists())
 
+    def test_repeated_column_refused(self):
+        p = self.write_csv(None, raw="agent,probability,text,outcome,said_at,outcome\n"
+                                     "a,40%,x,yes,2026-01-01T10:00:00Z,no\n")
+        with self.assertRaises(LogError) as cm:
+            import_csv(self.log, p)
+        self.assertIn("more than once", str(cm.exception))
+
     def test_missing_columns(self):
         p = self.write_csv([["agent", "probability"], ["a", "0.4"]])
         with self.assertRaises(LogError) as cm:
@@ -581,7 +740,7 @@ class TestImport(TmpCase):
         self.assertEqual((f["agent"], f["said_at"], f["source"], f["text"]),
                          ("alice", "2025-10-31T12:00:00Z", "import", "public resolved"))
         self.assertEqual(build(self.log)["overall"]["n"], 1)
-        self.assertEqual(import_seal(self.log, sb)["imported"], 0)  # again: duplicates skipped
+        self.assertEqual(import_seal(self.log, sb)["imported"], 0)  # again: nothing added
 
     def test_seal_hidden_with_claim_file_and_string_tags(self):
         sb = self.make_sealbook(
@@ -604,6 +763,18 @@ class TestImport(TmpCase):
         forecasts = [r["forecast"] for r in self.log.state().values()]
         self.assertNotIn("a hidden call that was never revealed", [f["text"] for f in forecasts])
         self.assertEqual(build(self.log)["overall"]["n"], 4)
+
+    def test_seal_claim_not_matching_its_commitment_is_refused(self):
+        sb = self.make_sealbook(extra_claims={"abcdef": {"kind": "prediction", "probability": 0.3, "text": "t",
+                                                          "author": "a"}},
+                                extra_ledger=[{"type": "seal", "id": "abcdef", "at": "2025-10-31T12:00:00Z",
+                                               "commitment": "0" * 64},
+                                              {"type": "resolve", "id": "abcdef", "outcome": "no",
+                                               "at": "2025-12-01T09:00:00Z"}])
+        with self.assertRaises(LogError) as cm:
+            import_seal(self.log, sb)
+        self.assertIn("commitment", str(cm.exception))
+        self.assertFalse(self.path.exists())
 
     def test_bad_sealbook_imports_nothing(self):
         sb = self.make_sealbook(extra_claims={"fff666": "{not json"},
@@ -660,6 +831,37 @@ class TestCli(TmpCase):
         rc, out, _ = run_cli("verify", "--log", str(self.path))
         self.assertEqual(rc, 0)
 
+    def test_resolve_on_a_missing_log_creates_nothing(self):
+        rc, _, err = run_cli("--log", str(self.path), "resolve", "abcd", "yes")
+        self.assertEqual(rc, 1)
+        self.assertFalse(self.path.exists())
+
+    def test_control_characters_in_claims_refused(self):
+        for text in ["two\nlines", "bell\x07", "ansi \x1b[31mred"]:
+            with self.assertRaises(LogError):
+                self.log.add(0.3, text, agent="a")
+
+    def test_launcher_through_a_symlink(self):
+        link = self.dir / "agent-cal"
+        os.symlink(ROOT / "skills" / "agent-calibration" / "scripts" / "agent-cal.sh", link)
+        out = subprocess.run(["sh", str(link), "--version"], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("agent-cal", out.stdout)
+
+    def test_bad_bytes_on_stdin_and_broken_pipe(self):
+        env = dict(os.environ, PYTHONPATH=str(ROOT))
+        r = subprocess.run([sys.executable, "-m", "agent_calibration", "--log", str(self.path), "capture", "-",
+                            "--agent", "a"], input=b"FORECAST: 30% | caf\xe9\n", env=env, capture_output=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn(b"Traceback", r.stderr)
+        self.assertFalse(self.path.exists())
+        for i in range(30):
+            self.log.add(0.3, "claim %d" % i, agent="a")
+        r = subprocess.run("%s -m agent_calibration --log %s list | head -1" % (sys.executable, self.path),
+                           shell=True, env=env, capture_output=True)
+        self.assertNotIn(b"Traceback", r.stderr)
+        self.assertNotIn(b"Exception ignored", r.stderr)
+
     def test_bins_bounds(self):
         self.log.add(0.4, "x", agent="a")
         rc, _, err = run_cli("--log", str(self.path), "report", "--bins", "1")
@@ -698,14 +900,28 @@ class TestDemoMatchesReadme(unittest.TestCase):
             self.assertEqual(fresh.read_bytes(), demo.read_bytes())
         self.assertEqual(Log(demo).verify(), [])
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        report = markdown(build(Log(demo)))
-        for line in report.splitlines():
-            if line.startswith("|") or line.startswith("In this log") or line.startswith("3 rows"):
-                self.assertIn(line, readme, "README is out of date with the demo report")
+        report = markdown(build(Log(demo))).replace(str(demo), "examples/demo-log.jsonl")
+        for line in report.splitlines()[1:]:  # every line but the title
+            if line.strip():
+                self.assertIn(line.replace("## ", "#### ") if line.startswith("## ") else line, readme,
+                              "README is out of date with the demo report")
         clustered = markdown(build(Log(demo), by=("agent",), cluster="batch"))
         for name in ("| explorer ", "| oracle "):
             row = [ln for ln in clustered.splitlines() if ln.startswith(name)][0]
             self.assertIn(row, readme)
+
+
+class TestDocs(unittest.TestCase):
+    def test_every_test_named_in_the_docs_exists(self):
+        import re
+        names = set(re.findall(r"def (test_\w+)", (ROOT / "tests" / "test_agent_calibration.py").read_text()))
+        classes = set(re.findall(r"class (Test\w+)", (ROOT / "tests" / "test_agent_calibration.py").read_text()))
+        for doc in ("README.md", "AGENTS.md"):
+            text = (ROOT / doc).read_text(encoding="utf-8")
+            for n in set(re.findall(r"`(test_\w+)`", text)):
+                self.assertIn(n, names, "%s cites %s" % (doc, n))
+            for c in set(re.findall(r"class `(Test\w+)`", text)):
+                self.assertIn(c, classes, "%s cites %s" % (doc, c))
 
 
 if __name__ == "__main__":

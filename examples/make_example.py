@@ -63,7 +63,7 @@ def main(path=HERE / "demo-log.jsonl", batches_per_agent=15, seed=7):
             batch = "%s-%02d" % (agent, b + 1)
             for _ in range(3):
                 p = round(stated(rng), 2)
-                f = log.add(p, rng.choice(CLAIMS), agent=agent, model=model, batch=batch)
+                f = log.add(p, rng.choice(CLAIMS), agent=agent, model=model, batch=batch, allow_repeat=True)
                 pending.append((f["id"], rng.random() < truth(p)))
         for fid, came_true in pending:
             log.resolve(fid, "yes" if came_true else "no", note="synthetic outcome")

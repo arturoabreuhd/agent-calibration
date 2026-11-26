@@ -1,12 +1,17 @@
 """Bring forecasts in from text, CSV, or a ``seal`` sealbook.
 
 Every import validates all of its rows first and then writes them all at
-once (or none). Rows already imported earlier (same agent, said_at, text and
-probability) are skipped, so running an import twice adds nothing.
+once (or none). A row that matches a forecast already imported into the log
+(same agent, said_at, text and probability) is not added again; if that
+forecast is still open and the row has an outcome, the outcome is recorded.
+Identical rows inside one file are all kept: asking the same question twice
+is allowed.
 """
 from __future__ import annotations
 
 import csv
+import hashlib
+import io
 import json
 import re
 from pathlib import Path
@@ -17,8 +22,13 @@ from .log import Log, LogError, iso, parse_iso, parse_probability
 # A forecast line, anywhere in the line, after any list marker, heading,
 # quote, backtick or table pipe:  FORECAST: 40% | claim
 _LOOSE = re.compile(r"^\W*forecast\s*[:=]", re.IGNORECASE)
-_PARSE = re.compile(r"\bFORECAST\b\W{0,3}?\s*[:=\-–—]?\s*(?P<p>[0-9][0-9.,]*\s*%?|\.[0-9]+\s*%?)"
-                    r"\s*\|\s*(?P<text>.+)$", re.IGNORECASE)
+# After the word: only markup (* _ `), then ":" or "=" or a spaced dash, then
+# markup again, then the number. A sign or comparison before the number
+# (>90%, ~40%, -40%) is not a point probability and is refused.
+_PARSE = re.compile(r"\bFORECAST\b[*_`]*\s*(?:[:=]|\s[-\u2013\u2014]\s)?[\s*_`]*"
+                    r"(?P<p>[0-9][0-9.,]*\s*%?|\.[0-9]+\s*%?)\s*\|\s*(?P<text>.+)$", re.IGNORECASE)
+_HEDGED = re.compile(r"\bFORECAST\b[^|0-9]*[<>\u2264\u2265~\u2248\u00b1+\-\u2212]\s*[0-9.]", re.IGNORECASE)
+_WORD = re.compile(r"\bforecast\b", re.IGNORECASE)
 _TRAIL = re.compile(r"[\s|`*_]+$")
 
 
@@ -33,11 +43,21 @@ def parse_forecast_lines(text: str) -> Tuple[List[dict], List[Tuple[int, str, st
     for n, line in enumerate(text.splitlines(), 1):
         if not (re.search(r"\bFORECAST\b", line) or _LOOSE.match(line)):
             continue
+        if len(_WORD.findall(line)) > 1:
+            problems.append((n, line.strip(), "more than one FORECAST on one line; put each on its own line"))
+            continue
         m = _PARSE.search(line)
         if not m:
-            problems.append((n, line.strip(), "expected 'FORECAST: 40% | claim'"))
+            if _HEDGED.search(line) and not re.search(r"\bFORECAST\b[*_`]*\s+[-\u2013\u2014]\s+[0-9.]", line, re.I):
+                why = "a sign or comparison before the number (>90%, ~40%, -40%) is not one probability"
+            else:
+                why = "expected 'FORECAST: 40% | claim'"
+            problems.append((n, line.strip(), why))
             continue
-        claim = _TRAIL.sub("", m.group("text")).strip()
+        text_part = m.group("text")
+        if line.lstrip().startswith("|"):  # a table row: the claim is this cell only
+            text_part = text_part.split("|", 1)[0]
+        claim = _TRAIL.sub("", text_part).strip()
         try:
             p = parse_probability(m.group("p").strip())
         except LogError as exc:
@@ -54,28 +74,38 @@ def _import_key(agent, said_at, text, probability) -> tuple:
     return (agent, said_at, (text or "").strip(), round(float(probability), 6))
 
 
-def _existing_import_keys(log: Log) -> set:
+def _existing_imports(log: Log) -> dict:
+    """key -> list of [forecast id, resolved?] for forecasts already imported."""
     if not log.path.exists():
-        return set()
-    keys = set()
-    for rec in log.state().values():
+        return {}
+    out: dict = {}
+    for fid, rec in log.state().items():
         f = rec["forecast"]
         if f.get("source") == "import":
-            keys.add(_import_key(f.get("agent"), f.get("said_at"), f.get("text"), f.get("probability")))
-    return keys
+            k = _import_key(f.get("agent"), f.get("said_at"), f.get("text"), f.get("probability"))
+            out.setdefault(k, []).append([fid, rec["resolution"] is not None])
+    return out
 
 
-def _dedupe(log: Log, pairs) -> Tuple[list, int]:
-    seen = _existing_import_keys(log)
-    keep, skipped = [], 0
+def _plan(log: Log, pairs):
+    """Split rows into new forecasts, outcomes for open imported forecasts, and
+    rows already in the log. Rows are matched to existing forecasts one to one,
+    so a file with two identical rows matches two existing forecasts."""
+    existing = _existing_imports(log)
+    new, outcomes, already = [], [], 0
     for f, r in pairs:
-        k = _import_key(f["agent"].strip(), iso(parse_iso(f["at"])), f["text"], parse_probability(f["probability"]))
-        if k in seen:
-            skipped += 1
+        k = _import_key(f["agent"].strip(), iso(parse_iso(f["at"])), f["text"],
+                        parse_probability(f["probability"]))
+        slots = existing.get(k)
+        if not slots:
+            new.append((f, r))
             continue
-        seen.add(k)
-        keep.append((f, r))
-    return keep, skipped
+        fid, resolved = slots.pop(0)
+        if r is not None and not resolved:
+            outcomes.append((fid, r))
+        else:
+            already += 1
+    return new, outcomes, already
 
 
 CSV_REQUIRED = ("agent", "probability", "text", "outcome", "said_at")
@@ -94,16 +124,19 @@ def import_csv(log: Log, path, dry_run: bool = False) -> dict:
         text = p.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         raise LogError("%s is not UTF-8 text" % p)
-    sample = text[:4096]
-    delim = ";" if sample.count(";") > sample.count(",") else ","
+    first = text.split("\n", 1)[0]
+    delim = ";" if first.count(";") > first.count(",") else ","
     try:
-        rows = list(csv.reader(text.splitlines(), delimiter=delim))
+        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
     except csv.Error as exc:
         raise LogError("%s is not a readable CSV (%s)" % (p, exc))
     rows = [r for r in rows if any(c.strip() for c in r)]
     if len(rows) < 2:
         raise LogError("%s has a header but no rows" % p)
     header = [h.strip().lower() for h in rows[0]]
+    repeated = sorted({h for h in header if h and header.count(h) > 1})
+    if repeated:
+        raise LogError("%s has the column(s) %s more than once" % (p, ", ".join(repeated)))
     missing = [c for c in CSV_REQUIRED if c not in header]
     if missing:
         raise LogError("%s is missing column(s): %s. Needed: %s" % (p, ", ".join(missing), ", ".join(CSV_REQUIRED)))
@@ -137,13 +170,14 @@ def _write(log: Log, pairs, label: str, dry_run: bool) -> dict:
         # Validate every row (raises LogError naming the problem) before anything is written.
         for f, _ in pairs:
             log._forecast_entry(**f)
-        keep, skipped = _dedupe(log, pairs)
-        if dry_run:
-            return {"imported": len(keep), "skipped_duplicates": skipped, "dry_run": True}
-        written = log.write_pairs(keep) if keep else []
+        new, outcomes, already = _plan(log, pairs)
+        res = {"imported": len(new), "resolved_existing": len(outcomes), "already_in_log": already,
+               "dry_run": dry_run}
+        if not dry_run and (new or outcomes):
+            log.write_pairs(new, outcomes)
     except LogError as exc:
         raise LogError("%s: %s. Nothing was imported." % (label, exc))
-    return {"imported": len(written), "skipped_duplicates": skipped, "dry_run": False}
+    return res
 
 
 def import_seal(log: Log, sealbook, dry_run: bool = False) -> dict:
@@ -178,8 +212,13 @@ def import_seal(log: Log, sealbook, dry_run: bool = False) -> dict:
         claim_file = root / "claims" / ("%s.json" % cid)
         if not claim_file.is_file() or cid not in resolutions:
             continue
+        raw = claim_file.read_bytes()
+        commitment = s.get("commitment")
+        if isinstance(commitment, str) and hashlib.sha256(raw).hexdigest() != commitment:
+            raise LogError("%s does not match its seal commitment (edited after sealing?). Nothing was "
+                           "imported." % claim_file)
         try:
-            claim = json.loads(claim_file.read_text(encoding="utf-8"))
+            claim = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise LogError("%s is not valid JSON. Nothing was imported." % claim_file)
         if not isinstance(claim, dict) or claim.get("kind") != "prediction" or claim.get("probability") is None:
