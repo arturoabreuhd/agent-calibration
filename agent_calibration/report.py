@@ -93,6 +93,9 @@ def build(log: Log, by=("agent", "model"), cluster: Optional[str] = None, bins: 
         "open_past_due": [{"id": f["id"], "agent": f.get("agent"), "due": f.get("due"),
                            "text": f.get("text")} for f in data["open_past_due"]],
         "cluster": cluster,
+        "experimental": (["--cluster: outside the verdict guarantee"] if cluster else [])
+                        + (["%d imported forecast(s) are scored: their timing was not seen by this tool"
+                            % data["counts"]["scored_import"]] if data["counts"]["scored_import"] else []),
         "overall": overall,
         "groups": groups,
         "reliability": reliability_table(pairs, bins=bins),

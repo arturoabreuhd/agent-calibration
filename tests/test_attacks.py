@@ -285,7 +285,7 @@ class TestRound3(TmpCase):
         self.assertTrue(self.log.verify())
         new = self.dir / "new.jsonl"
         rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 3)  # a line was left out: not a clean exit
         self.assertIn("1 line(s) that do not match their own hash", out)
         self.assertIn("WARNING: lines were left out", out)
         st = {r["forecast"]["text"]: r["resolution"] for r in Log(new).state().values()}
@@ -345,6 +345,35 @@ class TestRound3(TmpCase):
             import_seal(self.log, book)
 
 
+class TestExperimentalNotice(TmpCase):
+    def test_experimental_commands_say_so(self):
+        """capture, salvage, import and --cluster print EXPERIMENTAL on standard error, whether they
+        succeed or fail; the report carries it in its text and its JSON."""
+        f = self.log.add("30%", "x", agent="a", batch="b")
+        self.log.resolve(f["id"], "no")
+        reply = self.dir / "r.txt"
+        reply.write_text("FORECAST: 30% | y\n", encoding="utf-8")
+        bad = self.dir / "bad.txt"
+        bad.write_text("FORECAST: >30% | y\n", encoding="utf-8")
+        c = self.dir / "c.csv"
+        c.write_text("agent,probability,text,outcome,said_at\nbot,0.3,z,yes,2026-01-01T00:00:00Z\n", encoding="utf-8")
+        for argv in (["capture", str(reply), "--agent", "a"], ["capture", str(bad), "--agent", "a"],
+                     ["import", "--csv", str(c)], ["import", "--csv", str(self.dir / "missing.csv")],
+                     ["salvage", "--to", str(self.dir / "n.jsonl")], ["salvage", "--to", str(self.path)],
+                     ["report", "--cluster", "batch"], ["report", "--cluster", "batch", "--json"]):
+            rc, out, err = run_cli("--log", str(self.path), *argv)
+            self.assertIn("EXPERIMENTAL", err, argv)
+        for argv in (["add", "30%", "w", "--agent", "a"], ["list"], ["report"], ["verify"], ["head"]):
+            rc, out, err = run_cli("--log", str(self.path), *argv)
+            self.assertNotIn("EXPERIMENTAL", err, argv)
+        rc, out, err = run_cli("--log", str(self.path), "report", "--cluster", "batch", "--json")
+        self.assertEqual(len(json.loads(out)["experimental"]), 2)  # --cluster, and the imported forecast
+        rc, out, err = run_cli("--log", str(self.path), "report", "--live-only", "--json")
+        self.assertEqual(json.loads(out)["experimental"], [])
+        rc, out, err = run_cli("--log", str(self.path), "report")
+        self.assertIn("**Experimental, outside the verdict guarantee:** 1 imported forecast(s)", out)
+
+
 class TestRound4(TmpCase):
     """Findings of the fourth blind review (ATTACKS.md A47 on)."""
 
@@ -389,7 +418,8 @@ class TestRound4(TmpCase):
         self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         new = self.dir / "new.jsonl"
         rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 3)
+        self.assertIn("EXPERIMENTAL", err)
         st = Log(new).state()
         self.assertEqual(len(st), 6)
         self.assertEqual([r["resolution"]["outcome"] for r in st.values()], ["no"] * 6)
@@ -417,7 +447,8 @@ class TestRound4(TmpCase):
         self.path.write_text("\n".join(lines) + "\n" + '{"torn', encoding="utf-8")
         new = self.dir / "new.jsonl"
         rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
-        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(rc, 3)  # the torn line
+        self.assertNotIn("Traceback", err)
         self.assertIn("2 outcome(s) were kept without their time", out)
         self.assertEqual(sorted(r["resolution"]["outcome"] for r in Log(new).state().values()), ["no", "yes"])
 

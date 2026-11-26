@@ -133,6 +133,12 @@ class TestDocs(unittest.TestCase):
                 self.assertIn(t, names, a["id"])
             if a["status"] == attacks.FIXED:
                 self.assertTrue(a["tests"], a["id"])
+                self.assertNotIn(a["id"], attacks.EXPERIMENTAL_IDS)
+        text = (ROOT / "ATTACKS.md").read_text(encoding="utf-8")
+        for block in text.split("\n## ")[1:]:  # no entry about an experimental command says "fixed"
+            if block[:3] in attacks.EXPERIMENTAL_IDS:
+                self.assertNotIn("(fixed)", block)
+                self.assertIn("known limit, experimental feature", block)
 
     def test_log_format_lines_in_the_readme_are_in_the_demo_log(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -148,7 +154,7 @@ class TestDocs(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         head = readme[:order[0]]
         self.assertIn("reviewed blind by AI models", head)
-        self.assertIn("still found two blocking defects", head)
+        self.assertIn("marked experimental", head)
         self.assertIn("(ATTACKS.md)", head)
 
 

@@ -20,6 +20,13 @@ def _log(args) -> Log:
     return Log(args.log or default_path())
 
 
+EXPERIMENTAL = ("agent-cal: %s is EXPERIMENTAL: it is tested on simple cases only and nothing more is promised. %s")
+
+
+def _experimental(what: str, check: str) -> None:
+    print(EXPERIMENTAL % (what, check), file=sys.stderr)
+
+
 def _said(p) -> str:
     """The probability as stored, never rounded for display (0.4% is not shown as 0%)."""
     return "%g%%" % round(100 * p, 4)
@@ -40,6 +47,8 @@ def cmd_add(args):
 
 
 def cmd_capture(args):
+    _experimental("capture", "Compare each line it prints with the reply: a forecast it did not recognise is "
+                             "not listed, and a claim can be cut or attributed wrongly.")
     src = sys.stdin.buffer.read().decode("utf-8") if args.file == "-" else _read_text(args.file)
     where = "standard input" if args.file == "-" else args.file
     found, problems = parse_forecast_lines(src)
@@ -57,6 +66,7 @@ def cmd_capture(args):
     for e in written:
         print("%s  %s said %s: %s" % (e["id"], e["agent"], _said(e["probability"]), e["text"]))
     print("%d forecast(s) recorded from %s." % (len(written), where))
+
 
 
 def _read_text(path):
@@ -112,6 +122,8 @@ def cmd_report(args):
     by = args.by or ["agent", "model"]
     rep = build(log, by=by, cluster=args.cluster, bins=args.bins, live_only=args.live_only)
     rep["verify_problems"] = problems
+    if args.cluster:
+        _experimental("report --cluster", "It removes most true flags as well as false ones.")
     if args.json:
         print(json.dumps(rep, indent=2, ensure_ascii=False))
         return
@@ -134,6 +146,7 @@ def cmd_correct(args):
 
 
 def cmd_salvage(args):
+    _experimental("salvage", "A person should compare the new log with the old file before it is used.")
     old = _log(args)
     pairs, left = old.salvage_pairs()
     if not pairs:
@@ -156,6 +169,9 @@ def cmd_salvage(args):
               "'agent-cal list' on it with what you expect before resolving or reporting." % new.path)
     print("salvage cannot tell whether lines were deleted from %s, or edited and re-hashed; corrections "
           "are applied but no longer counted in the new log's report." % old.path)
+    if left["unreadable"] or left["hash"] or left["malformed"] or left["orphan"]:
+        return 3  # the new log was written, but it is not a complete copy
+    return 0
 
 
 def cmd_head(args):
@@ -186,17 +202,17 @@ def cmd_verify(args):
 
 
 def cmd_import(args):
+    _experimental("import", "Imported forecasts are marked source=import, because this tool did not see when "
+                            "they were written; 'report --live-only' leaves them out. Check the summary below "
+                            "against the file.")
+    if args.seal:
+        print("A sealbook's ledger is not verified here: run 'seal verify' on it first. Only each claim "
+              "file is checked against the commitment its seal carries.", file=sys.stderr)
     log = _log(args)
     if args.seal:
         res = import_seal(log, args.seal, dry_run=args.dry_run)
     else:
         res = import_csv(log, args.csv, dry_run=args.dry_run)
-    print("Experimental, outside the verdict guarantee: imported forecasts are marked source=import, "
-          "because this tool did not see when they were written; 'report --live-only' leaves them out.",
-          file=sys.stderr)
-    if args.seal:
-        print("A sealbook's ledger is not verified here: run 'seal verify' on it first. Only each claim "
-              "file is checked against the commitment its seal carries.", file=sys.stderr)
     print("%s %d new forecast(s)%s; %s %d outcome(s) for open forecasts imported earlier; "
           "%d row(s) were already in the log and left as they are" % (
               "would import" if args.dry_run else "imported", res["imported"],
@@ -238,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="record it even if the same agent has the same claim and probability open")
     p.set_defaults(fn=cmd_add)
 
-    p = sub.add_parser("capture", help="record every 'FORECAST: 40%% | claim' line in a file or stdin")
+    p = sub.add_parser("capture", help="EXPERIMENTAL: record the 'FORECAST: 40%% | claim' lines of a file or stdin")
     p.add_argument("file", help="text file, or - for standard input")
     who(p)
     p.add_argument("--again", action="store_true",
@@ -281,7 +297,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", required=True, help="why the first outcome was wrong")
     p.set_defaults(fn=cmd_correct)
 
-    p = sub.add_parser("salvage", help="copy the readable forecasts of a broken log into a new log")
+    p = sub.add_parser("salvage", help="EXPERIMENTAL: copy the intact forecasts of a broken log into a new log "
+                                       "(exit code 3 if any line was left out)")
     p.add_argument("--to", required=True, help="path of the new log (must not exist)")
     p.set_defaults(fn=cmd_salvage)
 

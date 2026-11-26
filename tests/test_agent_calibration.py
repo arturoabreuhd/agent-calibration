@@ -146,7 +146,7 @@ class TestRepairs(TmpCase):
             fh.write(b'{"torn')
         new = self.dir / "new.jsonl"
         rc, out, err = run_cli("--log", str(self.path), "salvage", "--to", str(new))
-        self.assertEqual(rc, 0, err)
+        self.assertEqual(rc, 3, err)  # the torn line was left out, so the exit code is not zero
         rep = build(Log(new))
         self.assertEqual((rep["counts"]["forecasts"], rep["counts"]["open"], rep["counts"]["import"]), (2, 1, 2))
         self.assertEqual(Log(new).verify(), [])

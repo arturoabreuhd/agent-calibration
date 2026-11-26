@@ -69,25 +69,22 @@ expect, one per line, exactly as:
 FORECAST: <probability, e.g. 30%> | <claim a stranger could check>
 ```
 
-Then record every such line from the subagent's reply:
+Then record each line of the subagent's reply yourself, one command per
+forecast, with the number and the claim exactly as the agent wrote them:
 
 ```bash
-agent-cal capture reply.txt --agent explorer-1 --model <model id>
-echo "FORECAST: 30% | the patch fixes the failing test" | agent-cal capture - --agent coordinator
+agent-cal add 30% "the patch fixes the failing test" --agent explorer-1 --model <model id>
 ```
 
-Or one at a time: `agent-cal add 30% "the patch fixes the failing test" --agent reviewer --model <model id>`.
-`capture` reads these lines inside lists, headings, backticks and tables, and
-stores each claim as written. It lists the line and records **nothing** when a
-line that looks like a forecast cannot be read, when the same claim appears
-twice in the reply (a summary that restates the forecasts), when a forecast
-line is quoted (`>`) or struck through, or when an indented line follows a
-forecast line (the claim may wrap). Fix the reply (or ask the agent) and run
-the same capture again. Every FORECAST line it reads is recorded under
-`--agent`: remove lines that quote someone else. It cannot see a claim that
-continues on an unindented line, so compare what it printed with the reply. It refuses anything that is not one number: `>90%`,
-`~40%`, `-40%`, ranges, two FORECASTs on one line. Ask the agent for a single
-probability; do not pick one for it. Several subagents can write to one log at the same time.
+A probability is `0.3` or `30%`. A bare `30`, a range, `>90%`, `~40%` or a
+number with more decimal places than the log stores is refused: ask the agent
+for a single probability; do not pick or round one for it. If the reply
+restates a forecast in a summary, record it once. Do not record a line that
+quotes another agent. Several subagents can write to one log at the same time.
+
+`agent-cal capture reply.txt --agent explorer-1` does this for a whole reply,
+but it is **experimental** (see the last section): if you use it, compare
+every line it prints with the reply before going on.
 
 ## Resolving
 
@@ -109,12 +106,11 @@ agent-cal resolve <id> void --note "the task was cancelled before it ran"
 - A wrong outcome is fixed with `agent-cal correct <id> yes|no|void --note
   "why"`: the first outcome stays in the log and the report counts
   corrections. Never edit the file.
-- If `verify` fails, `add` and `resolve` refuse to write. Tell the user; keep
-  the broken file; `agent-cal salvage --to new.jsonl` copies every forecast
-  and outcome whose line is intact into a new log, marked as imported and with
-  **new ids**. Read its output to the user: it says how many lines it left
-  out, and forecasts or outcomes on those lines are gone. Compare
-  `agent-cal list` on the new log with what you expect before going on.
+- If `verify` fails, or `list` or `report` warns that the log fails
+  verification, **stop and tell the user**. `add`, `resolve` and `correct`
+  refuse to write to such a log. Do not edit the file, do not start a new log
+  on your own, and do not run `salvage` unless the user asks for it: a person
+  has to look at what happened to the file.
 - If `add` or `capture` says the same forecast is already open, the command
   probably ran twice; do not pass `--again` unless the agent really asked the
   same question again.
@@ -172,17 +168,27 @@ Do not turn the "came true N times as often as stated" line into a rule for
 correcting future probabilities without saying it holds only for the range of
 probabilities and kinds of tasks already in the log.
 
-## Experimental, outside the verdict guarantee
+## Experimental commands: say so, and check their output
 
-Say "experimental" when you use either of these:
+These four are tested on simple cases only, and nothing more is promised.
+Each prints "EXPERIMENTAL" when it runs. Tell the user when a result came
+through one of them.
 
-- `agent-cal report --cluster batch` also tests each row with every batch
-  decided by one draw and keeps the larger p-value. It can remove a flag and
-  never adds one. Its bound on false flags is proven only for independent
-  forecasts and for fully linked batches.
+- `agent-cal capture FILE --agent NAME` records the `FORECAST: 30% | claim`
+  lines of a reply in one write. Known to go wrong: a claim that wraps onto an
+  unindented line is cut; a forecast inside a code block or one the agent took
+  back in words is recorded; every line is attributed to `--agent`. Compare
+  what it prints with the reply, line by line.
+- `agent-cal salvage --to NEW` copies the intact lines of a broken log into a
+  new one, with new ids, and exits with code 3 when it left lines out. Run it
+  only when the user asks, and read its whole output to them: what was on a
+  line it left out is gone.
 - `agent-cal import --csv` and `import --seal` bring in forecasts the tool did
   not see being written. The report says how many are scored; `--live-only`
   leaves them out.
+- `agent-cal report --cluster batch` also tests each row with every batch
+  decided by one draw and keeps the larger p-value. It removes most true flags
+  as well, so "no flag" under it says very little.
 
 ## Limits to state if asked
 
@@ -195,5 +201,5 @@ Say "experimental" when you use either of these:
 - Outcomes are entered by whoever resolves them; `--note` should say how they
   know.
 - `import --seal` (experimental) reads a sealbook from the sibling tool
-  `seal`, which is not public yet. Only public, resolved, on-time predictions
-  come in.
+  `seal`, which is not public yet. It is meant to bring in only public,
+  resolved, on-time predictions, and does not verify the sealbook's ledger.

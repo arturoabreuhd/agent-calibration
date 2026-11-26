@@ -2,13 +2,13 @@
 
 This file is written by `tools/docs.py` from `tools/attacks.py` and `benchmarks/results.json`; a test fails if it is edited by hand or if a test named here does not exist.
 
-`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and their findings are fixed or declared in the same version. Round 4 found two blocking defects, so the last full review of this code did not come back clean; the fixes below have not been reviewed blind. No human statistician has audited it.
+`agent-calibration` was reviewed blind by AI models: each reviewer got a clone of the repository and no context, and was asked to make the tool give a false answer or to find a claim the code does not keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and their findings are answered in the same version. Rounds 3 and 4 found three blocking defects, all in `capture`, `salvage` and in sentences wider than the code; after round 4 those commands were marked experimental and the sentences about the core were cut down to what a generated test walks. No human statistician has audited it.
 
-Every finding that could change an answer is listed, with what happens today. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so a setup that appears in two tables has two slightly different figures. Descriptions of what a review did are in words, not figures.
+The findings that could change an answer are listed, with what happens today; small ones are grouped. "Measured size" comes from `python3 benchmarks/false_alarm.py` (5000 seeded logs per row, a tenth of that for rows of 1,000+ forecasts and for repeated looks); the tests the earlier versions used are kept in `benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so a setup that appears in two tables has two slightly different figures. Descriptions of what a review did are in words, not figures.
 
-Status: **fixed** (the reproduction the review gave no longer works, and the tests named check it; a variation found later is listed as its own entry), **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
+Status: **fixed** is used only for the core (`add`, `resolve`, `correct`, `report`, `verify`, `list`, `head`): the reproduction the review gave no longer works and the tests named check it. **known limit, experimental feature** is used for everything about `capture`, `salvage`, `import` and `--cluster`: the entry says what happens today in the cases its tests cover, and nothing more is promised, because each fix there was reopened by a variation in the next review. **declared limit** (it still works; the README says so, with its size where there is one), **experimental** (the feature is kept but is outside the verdict guarantee), **open**.
 
-Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
+Totals: 23 fixed, 12 declared limit, 22 known limit, experimental feature, 1 open.
 
 ## A01 · Calibrated agents were flagged as overconfident
 
@@ -16,7 +16,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 - **Attack:** The verdict was a Student t test with the variance estimated from the sample. For probabilities far from 50% that variance collapses: "5%, ten times, nothing happened" printed OVERCONFIDENT, and "90%, twenty times, nothing happened" got no verdict.
 - **Today (fixed):** The verdict is the exact Poisson-binomial test implied by the stated probabilities. The first case gets no flag and the second is flagged.
 - **Measured size:** Share of calibrated logs flagged. 10 forecasts at 5%: retired test 58.4%, current test 1.4%; 10 forecasts at 5–15%: retired test 34.9%, current test 1.2%; 30 forecasts at 1–10%: retired test 17.8%, current test 1.7%; 30 forecasts at 25–60%: retired test 4.7%, current test 3.2%.
-- **Tests:** `test_false_alarm_rate_is_at_most_5_percent`, `test_identical_gaps_still_get_a_verdict`, `test_rare_events_with_no_hits_are_not_flagged`
+- **Tests:** `test_exact_size_of_both_tests_never_exceeds_the_rate`, `test_false_alarm_rate_is_at_most_5_percent`, `test_identical_gaps_still_get_a_verdict`, `test_rare_events_with_no_hits_are_not_flagged`
 
 ## A02 · Parallel writers broke the hash chain for good
 
@@ -24,7 +24,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 - **Attack:** Two processes appending at once wrote the same sequence number; `verify` then failed forever.
 - **Today (fixed):** Each write takes an exclusive file lock around read, check and append.
 - **Measured size:** not a rate.
-- **Tests:** `test_parallel_processes_keep_the_chain`
+- **Tests:** `test_parallel_processes_keep_the_chain`, `test_the_log_only_grows`
 
 ## A03 · The "overconfident" verdict could not see an agent that is too extreme, and flipped with wording
 
@@ -38,7 +38,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 1, A
 - **Attack:** The most common failure printed a Python traceback.
-- **Today (fixed):** A one-line error; nothing is recorded.
+- **Today, in the cases its tests cover (known limit, experimental feature):** A one-line error; nothing is recorded.
 - **Measured size:** not a rate.
 - **Tests:** `test_cli_capture_is_all_or_nothing`
 
@@ -62,7 +62,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 1, A and B
 - **Attack:** `import --csv` twice gave twice the forecasts with no warning; a `said_at` in the future was accepted.
-- **Today (experimental):** A row already in the log is left alone and counted in the summary; future times are refused. Import is experimental.
+- **Today, in the cases its tests cover (known limit, experimental feature):** A row already in the log is left alone and counted in the summary; future times are refused. Import is experimental.
 - **Measured size:** not a rate.
 - **Tests:** `test_import_twice_adds_nothing`, `test_future_said_at_refused`
 
@@ -70,7 +70,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 1, A
 - **Attack:** A seal entry without a time left a partial import and a traceback; a hidden seal with a claim file was imported; a tag given as one string became one tag per letter.
-- **Today (experimental):** Every record is validated before anything is written; visibility is checked; each claim file is checked against its seal commitment. Import is experimental.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Every record is validated before anything is written; visibility is checked; each claim file is checked against its seal commitment. Import is experimental.
 - **Measured size:** not a rate.
 - **Tests:** `test_bad_sealbook_imports_nothing`, `test_seal_hidden_with_claim_file_and_string_tags`, `test_seal_claim_not_matching_its_commitment_is_refused`, `test_sample_sealbook_written_by_seal`
 
@@ -102,7 +102,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 1, B
 - **Attack:** Most FORECAST lines in ordinary model formatting were dropped, with a zero exit code.
-- **Today (fixed):** Those shapes are read. Any line that looks like an attempt and cannot be read stops the capture with the line listed, and nothing is recorded.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Those shapes are read. Any line that looks like an attempt and cannot be read stops the capture with the line listed, and nothing is recorded.
 - **Measured size:** not a rate.
 - **Tests:** `test_formats`, `test_unreadable_forecast_lines_are_reported`
 
@@ -110,7 +110,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 1, A and B
 - **Attack:** A bad line late in a reply left the earlier lines recorded; a retry duplicated them.
-- **Today (fixed):** Every line is validated first; all are written under one lock or none are.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Every line is validated first; all are written under one lock or none are.
 - **Measured size:** not a rate.
 - **Tests:** `test_cli_capture_is_all_or_nothing`, `test_add_many_is_all_or_nothing`
 
@@ -142,7 +142,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, B (blocking) and A
 - **Attack:** The clustered test was a normal approximation over a handful of batches, in the case it exists for.
-- **Today (experimental):** The clustered p-value is the larger of two exact ones (independent, and every batch decided by one draw); no verdict under 10 batches. It can only remove flags. It is marked experimental, because between those two cases the bound is not proven.
+- **Today, in the cases its tests cover (known limit, experimental feature):** The clustered p-value is the larger of two exact ones (independent, and every batch decided by one draw); no verdict under 10 batches. It can only remove flags. It is marked experimental, because between those two cases the bound is not proven.
 - **Measured size:** Share of calibrated, fully linked logs flagged. 4 batches × 10 at 30%, fully linked: retired test 8.8%, current test 0.0%; 5 batches × 10 at 10%, fully linked: retired test 8.1%, current test 0.0%; 10 batches × 3 at 30%, fully linked: retired test 7.2%, current test 1.1%; 2 batches × 5 at 5%, fully linked: retired test 9.7%, current test 0.0%. Worst current row with a verdict: fully linked 3.8%, half linked 0.2%.
 - **Tests:** `test_clustered_false_alarms_in_the_reviewers_setups`, `test_cluster_verdict_needs_ten_clusters`, `test_cluster_never_adds_a_flag`
 
@@ -166,7 +166,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, A and B
 - **Attack:** Two identical rows in one file imported as one; re-importing a file with outcomes filled in changed nothing; both were reported as "already imported".
-- **Today (experimental):** Identical rows are all kept; a row matching an open imported forecast records its outcome; the summary says which was which. Import is experimental.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Identical rows are all kept; a row matching an open imported forecast records its outcome; the summary says which was which. Import is experimental.
 - **Measured size:** not a rate.
 - **Tests:** `test_identical_rows_in_one_file_are_all_kept`, `test_reimport_with_outcomes_resolves_open_forecasts`, `test_quoted_newline_and_future_resolution_are_refused`, `test_repeated_column_refused`, `test_semicolons_in_text_do_not_fool_the_delimiter`
 
@@ -174,7 +174,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, A and B
 - **Attack:** `>90%`, `<10%`, `~40%` and `-40%` were recorded as point probabilities; two forecasts on one line became one.
-- **Today (fixed):** All are refused with the line listed. A seeded fuzz test checks that whatever is recorded is exactly the single number written between the word and the first `|`.
+- **Today, in the cases its tests cover (known limit, experimental feature):** All are refused with the line listed. A seeded fuzz test checks that whatever is recorded is exactly the single number written between the word and the first `|`.
 - **Measured size:** not a rate.
 - **Tests:** `test_hedged_or_double_forecasts_are_refused`, `test_capture_records_only_what_the_line_states`
 
@@ -184,7 +184,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 - **Attack:** A partial last line (full disk, crash) made every command exit with a parse error.
 - **Today (fixed):** `report` and `list` read up to the first unreadable line and say so; `verify` lists the problem; `head` and every write are refused; `salvage` copies the readable forecasts to a new log. (Round 3 found that `list` and `head` did not say so: A36.)
 - **Measured size:** not a rate.
-- **Tests:** `test_torn_line_keeps_the_readable_prefix`, `test_salvage_copies_the_readable_part_into_a_new_log`, `test_writes_refused_on_a_broken_log`, `test_list_and_head_say_when_the_log_was_cut`
+- **Tests:** `test_verify_catches_every_change_made_without_rehashing`, `test_torn_line_keeps_the_readable_prefix`, `test_writes_refused_on_a_broken_log`, `test_list_and_head_say_when_the_log_was_cut`
 
 ## A23 · Every report printed a literal `%%`
 
@@ -254,7 +254,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 2, A and B
 - **Attack:** Plausible agent output outside the documented shape was skipped silently.
-- **Today (fixed):** A line holding the word forecast or forecasts in any case and a digit, with a `|` or with a colon or equals sign right after the word, is treated as an attempt: it is recorded if it reads as one point probability, and stops the capture otherwise. Prose that mentions a forecast without those marks is still ignored.
+- **Today, in the cases its tests cover (known limit, experimental feature):** A line holding the word forecast or forecasts in any case and a digit, with a `|` or with a colon or equals sign right after the word, is treated as an attempt: it is recorded if it reads as one point probability, and stops the capture otherwise. Prose that mentions a forecast without those marks is still ignored.
 - **Measured size:** not a rate.
 - **Tests:** `test_near_miss_forecast_lines_are_not_skipped`
 
@@ -294,15 +294,15 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C (blocking)
 - **Attack:** On a log with an unreadable line, `list --open` showed the forecasts before it with no warning, and `head` printed a SEQ:HASH of that prefix with the advice to save it. This file said both "say so"; the test checked only `report`.
-- **Today (fixed):** `list` prints a warning on standard error naming the first problem; `head` refuses.
+- **Today (fixed):** `list` prints a warning on standard error naming the first problem; `head` refuses. A test applies a generated change to generated logs and checks both each time.
 - **Measured size:** not a rate.
-- **Tests:** `test_list_and_head_say_when_the_log_was_cut`
+- **Tests:** `test_verify_catches_every_change_made_without_rehashing`, `test_list_and_head_say_when_the_log_was_cut`
 
 ## A37 · A forecast restated in a reply's summary was recorded twice
 
 - **Found by:** round 3, C
 - **Attack:** `capture` recorded each copy; the copies are fully linked and double n.
-- **Today (fixed):** The same claim twice in one capture stops it with nothing recorded, unless `--again`. Claims are compared without case, spacing, markup and final punctuation, whatever their probabilities (A53). A reworded restatement is not caught.
+- **Today, in the cases its tests cover (known limit, experimental feature):** The same claim twice in one capture stops it with nothing recorded, unless `--again`. Claims are compared without case, spacing, markup and final punctuation, whatever their probabilities (A53). A reworded restatement is not caught.
 - **Measured size:** not a rate.
 - **Tests:** `test_a_forecast_repeated_inside_one_reply_is_refused`, `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
 
@@ -310,7 +310,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** `capture` read physical lines, so a hard-wrapped claim lost its end; a Unicode line separator inside a claim cut it too.
-- **Today (declared limit):** A forecast line followed by any indented line that is not itself a FORECAST line stops the capture (A51 widened this). Only a newline ends a line; other separators inside a claim are refused. A continuation line that is not indented is still not seen: the README and the skill say so.
+- **Today, in the cases its tests cover (known limit, experimental feature):** A forecast line followed by any indented line that is not itself a FORECAST line stops the capture (A51 widened this). Only a newline ends a line; other separators inside a claim are refused. A continuation line that is not indented is still not seen: the README and the skill say so.
 - **Measured size:** not a rate.
 - **Tests:** `test_wrapped_or_split_claims_are_refused`, `test_any_indented_line_after_a_forecast_stops_the_capture`
 
@@ -318,7 +318,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** The README said any line that looks like an attempt stops the capture; only the words forecast and forecasts did. A word written with a look-alike or invisible character is also skipped.
-- **Today (fixed):** Any word starting with "forecast" counts. Look-alike and invisible characters are not detected; the README says so.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Any word starting with "forecast" counts. Look-alike and invisible characters are not detected; the README says so.
 - **Measured size:** not a rate.
 - **Tests:** `test_other_spellings_of_the_word_stop_the_capture`
 
@@ -326,7 +326,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** An outcome edited by hand failed `verify`; after `salvage` the edited outcome was scored in a new log whose chain was intact.
-- **Today (fixed):** `salvage` leaves out every line that does not match its own hash and says how many. It still cannot see deleted lines or lines edited and re-hashed, and says that too.
+- **Today, in the cases its tests cover (known limit, experimental feature):** `salvage` leaves out every line that does not match its own hash and says how many. It still cannot see deleted lines or lines edited and re-hashed, and says that too.
 - **Measured size:** not a rate.
 - **Tests:** `test_salvage_leaves_out_lines_that_fail_their_own_hash`
 
@@ -334,7 +334,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 3, C
 - **Attack:** The row was counted as already in the log, with nothing to show the outcomes differed.
-- **Today (experimental):** Nothing is changed, and a warning lists the ids whose outcome differs and points to `correct`. Import is experimental.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Nothing is changed, and a warning lists the ids whose outcome differs and points to `correct`. Import is experimental.
 - **Measured size:** not a rate.
 - **Tests:** `test_reimport_with_a_changed_outcome_is_reported`
 
@@ -382,15 +382,15 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 4, D (blocking)
 - **Attack:** The check added for A30 had a tolerance: a number with thirteen nines was stored as certainty and printed back as "said 100%", though this file said such numbers are refused.
-- **Today (fixed):** The check uses exact decimal arithmetic on what was written, with no tolerance, for text and for Python floats (a float is taken as its shortest decimal form).
+- **Today (fixed):** The check counts the decimal places of the text that was written, in exact decimal arithmetic with no tolerance (a Python float is taken as its shortest decimal form). A test generates thousands of strings and checks that what is accepted equals the text.
 - **Measured size:** not a rate.
-- **Tests:** `test_no_probability_is_rounded_however_close`
+- **Tests:** `test_probability_text_is_stored_exactly_or_refused`, `test_no_probability_is_rounded_however_close`
 
 ## A48 · `salvage` dropped every line after the first unreadable one, without a count
 
 - **Found by:** round 4, D (blocking)
-- **Attack:** A junk line in the middle of a log made `salvage` copy only what came before it; intact forecasts and outcomes after it were lost, the command exited zero and the new log verified.
-- **Today (fixed):** `salvage` judges each line on its own, keeps every line that is readable and matches its own hash, prints how many lines of each kind it left out, and warns when any were.
+- **Attack:** A junk line in the middle of a log made `salvage` copy only what came before it; intact forecasts and outcomes after it were lost, the command exited zero and the new log verified. In the review's reproduction four of six forecasts and all six outcomes were lost.
+- **Today, in the cases its tests cover (known limit, experimental feature):** `salvage` judges each line on its own, keeps the lines that are readable and match their own hash, prints how many lines of each kind it left out, and exits with a non-zero code when it left out any. What was on those lines is still lost.
 - **Measured size:** not a rate.
 - **Tests:** `test_salvage_keeps_intact_lines_after_a_bad_one_and_counts_what_it_drops`
 
@@ -398,7 +398,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 4, D
 - **Attack:** One outcome dated before its forecast blocked the whole salvage, stranding the open forecasts; a re-hashed line with a note that is not text printed a traceback.
-- **Today (fixed):** Such an outcome is kept without its time, and counted; a note that is not text is dropped.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Such an outcome is kept without its time, and counted; a note that is not text is dropped.
 - **Measured size:** not a rate.
 - **Tests:** `test_salvage_after_the_clock_stepped_back_and_with_odd_notes`
 
@@ -406,23 +406,23 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 4, D
 - **Attack:** The duplicate guard looked only at forecasts logged live; `salvage` marks all of them as imported.
-- **Today (fixed):** The guard covers every open forecast.
+- **Today, in the cases its tests cover (known limit, experimental feature):** The guard covers every open forecast.
 - **Measured size:** not a rate.
 - **Tests:** `test_retry_after_salvage_is_still_refused`
 
 ## A51 · A wrapped claim was still cut when its continuation looked like something else
 
 - **Found by:** round 4, D
-- **Attack:** An indented continuation that began like a list item or a quote, held the word forecast, or was indented with other space characters let the cut claim through.
-- **Today (fixed):** Any indented, non-empty line after a forecast line stops the capture unless it is itself a FORECAST line. Notes under a forecast must not be indented. An unindented continuation is still not seen (A38).
+- **Attack:** An indented continuation that began like a list item or a quote, held the word forecast, or was indented with other space characters let the cut claim through: six of the eight wrap shapes the review tried were recorded cut.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Any indented, non-empty line after a forecast line stops the capture unless it is itself a FORECAST line. Notes under a forecast must not be indented. An unindented continuation is still not seen (A38).
 - **Measured size:** not a rate.
 - **Tests:** `test_any_indented_line_after_a_forecast_stops_the_capture`
 
 ## A52 · `capture` trimmed characters from the end of a claim
 
 - **Found by:** round 4, D
-- **Attack:** Trailing underscores, asterisks, backticks and pipes were removed, so a claim ending in a name with underscores, a glob or inline code was stored changed.
-- **Today (fixed):** The claim is stored as written. Only markup that wraps the whole line is removed, and in a table row the claim is its own cell.
+- **Attack:** Trailing underscores, asterisks, backticks and pipes were removed, so a claim ending in a name with underscores, a glob or inline code was stored changed: all four such claims the review tried.
+- **Today, in the cases its tests cover (known limit, experimental feature):** The claim is stored as written. Only markup that wraps the whole line is removed, and in a table row the claim is its own cell.
 - **Measured size:** not a rate.
 - **Tests:** `test_the_claim_is_stored_as_written`
 
@@ -430,15 +430,15 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 4, D
 - **Attack:** The guard of A37 compared exact text, so a trivial change, or the same claim at another probability, got through.
-- **Today (fixed):** See A37: claims in one capture are compared without case, spacing, markup and final punctuation.
+- **Today, in the cases its tests cover (known limit, experimental feature):** See A37: claims in one capture are compared without case, spacing, markup and final punctuation.
 - **Measured size:** not a rate.
 - **Tests:** `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
 
 ## A54 · Quoted, withdrawn and example lines were recorded as the agent's own
 
 - **Found by:** round 4, D
-- **Attack:** A quoted forecast of another agent, a struck-through forecast and the instruction echoed back were all recorded under the agent's name.
-- **Today (declared limit):** A quoted line, a struck-through line and a claim that is a placeholder stop the capture. Still recorded, and declared: a FORECAST line inside a code block, and a line that denies itself in words ("this is not my FORECAST: ..."). `capture` attributes every FORECAST line it reads to the agent named on the command line.
+- **Attack:** A quoted forecast of another agent, a struck-through forecast and the instruction echoed back were all recorded under the agent's name: all five such lines the review tried.
+- **Today, in the cases its tests cover (known limit, experimental feature):** A quoted line, a struck-through line and a claim that is a placeholder stop the capture. Still recorded, and declared: a FORECAST line inside a code block, and a line that denies itself in words ("this is not my FORECAST: ..."). `capture` attributes every FORECAST line it reads to the agent named on the command line.
 - **Measured size:** not a rate.
 - **Tests:** `test_restated_quoted_and_withdrawn_lines_stop_the_capture`
 
@@ -446,7 +446,7 @@ Totals: 38 fixed, 14 declared limit, 5 experimental, 1 open.
 
 - **Found by:** round 4, D
 - **Attack:** A sealbook entry with no commitment skipped the check of its claim file; a CSV row cut short was imported as open; a very long run of spaces made `capture` slow; a refused first write left an empty log file.
-- **Today (fixed):** Each is refused or fixed. The ledger of a sealbook is still not verified here: the command says to run `seal verify` first. Import is experimental.
+- **Today, in the cases its tests cover (known limit, experimental feature):** Each is refused or fixed. The ledger of a sealbook is still not verified here: the command says to run `seal verify` first. Import is experimental.
 - **Measured size:** not a rate.
 - **Tests:** `test_long_lines_and_short_rows_are_refused`, `test_no_probability_is_rounded_however_close`
 

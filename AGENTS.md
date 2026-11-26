@@ -17,14 +17,14 @@ It is also a Claude Code plugin (`.claude-plugin/`,
 | `agent_calibration/score.py` | Brier, bias, the exact Poisson-binomial test for lean and for confidence (folded), Wilson ranges, reliability table, the verdict labels |
 | `agent_calibration/report.py` | grouping (agent, model, tag, batch, source) and the Markdown report |
 | `agent_calibration/measured.py` | **generated**: the benchmark figures the report prints |
-| `agent_calibration/importers.py` | `FORECAST:` line parser (core), CSV and `seal` import (experimental) |
+| `agent_calibration/importers.py` | experimental: `FORECAST:` line parser for `capture`, CSV and `seal` import |
 | `agent_calibration/cli.py` | the `agent-cal` command |
 | `skills/agent-calibration/` | the Claude Code skill and its launcher `scripts/agent-cal.sh` |
 | `examples/` | `make_example.py` (seeded, synthetic; regenerates byte for byte), its output `demo-log.jsonl`, and `seal-sample/` (a sealbook written by `seal`) |
 | `benchmarks/false_alarm.py` | seeded simulation of false flags and detection; `--write` saves `results.json` |
 | `benchmarks/retired.py` | the tests of earlier versions, kept only to measure them for ATTACKS.md |
 | `tools/docs.py`, `tools/attacks.py` | write every measured number into README, SKILL, CHANGELOG, ATTACKS.md and `measured.py` |
-| `tests/` | `unittest` suite, offline: `test_agent_calibration.py`, `test_attacks.py`, `test_docs.py` |
+| `tests/` | `unittest` suite, offline: `test_core_claims.py` (generated inputs for every universal claim), `test_agent_calibration.py`, `test_attacks.py`, `test_docs.py` |
 
 ## How to test
 ```bash
@@ -55,13 +55,13 @@ Every change keeps `./check.sh` at PASS. A behaviour change comes with a test.
 - **With independent forecasts each verdict's false-flag rate stays at or below the stated rate**, at
   any n; no verdict under the minimum number of forecasts. Any change to the test keeps
   `test_false_alarm_rate_is_at_most_5_percent` passing and reruns the benchmark.
-- **`--cluster` and `import` are experimental** and say so in their output. `--cluster` never adds a
-  flag (`test_cluster_never_adds_a_flag`).
+- **The core is `add`, `resolve`, `correct`, `report`, `verify`, `list`, `head`.** Only the core gets
+  "always / never / any" sentences in README.md, SKILL.md and ATTACKS.md, and each such sentence has a
+  test with generated inputs in `tests/test_core_claims.py`. A sentence you cannot test that way is
+  written weaker.
+- **`capture`, `salvage`, `import` and `--cluster` are experimental**, say so when they run, and are
+  described only by what they do in their tested cases. Do not write "fixed" or "never" about them.
 - **Void is never scored. Open past-due forecasts are reported** (with `--live-only`, imported ones are left out of everything).
-- **Imported forecasts stay marked `source=import`; importing twice adds nothing.**
-- **`capture` never skips a line that holds a word starting with "forecast", a digit, and a `|` or a
-  colon after the word, and records only point probabilities**
-  (`test_capture_records_only_what_the_line_states`).
 - **A forecast identical to one still open is refused unless `--again`.**
 - **No network, no telemetry, no runtime dependencies.**
 - Changing the line format requires bumping `fmt` and keeping old logs readable.
@@ -70,5 +70,5 @@ Every change keeps `./check.sh` at PASS. A behaviour change comes with a test.
 - Log only probabilities an agent actually stated. Never pick, round or adjust one.
 - Log before the outcome can be seen. If it is already known, do not log it as live.
 - Resolve misses as well as hits; use `void` only when the question became unanswerable.
-- Never edit the log file by hand. Fix outcomes with `correct`; carry a broken log over with `salvage`.
+- Never edit the log file by hand. Fix outcomes with `correct`. If `verify` fails, stop and tell the person.
 - Example data here is synthetic. Do not add anyone's real forecasts or personal data.

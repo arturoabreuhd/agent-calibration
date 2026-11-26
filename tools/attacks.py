@@ -27,7 +27,11 @@ def retired(rows):
                      for r in rows)
 
 
-FIXED, DECLARED, EXPERIMENTAL, OPEN = "fixed", "declared limit", "experimental", "open"
+FIXED, DECLARED, EXPERIMENTAL, OPEN = "fixed", "declared limit", "known limit, experimental feature", "open"
+# Entries about capture, salvage, import and --cluster never say "fixed": each fix so far was reopened by a
+# variation in the next review, so they are listed as known limits of experimental features.
+EXPERIMENTAL_IDS = {"A04", "A07", "A08", "A12", "A13", "A17", "A20", "A21", "A31", "A37", "A38", "A39", "A40",
+                    "A41", "A48", "A49", "A50", "A51", "A52", "A53", "A54", "A55"}
 
 ATTACKS = [
     # ---- round 1 (0.1.0) ---------------------------------------------------
@@ -40,13 +44,14 @@ ATTACKS = [
                "case gets no flag and the second is flagged.",
          size=lambda res, f: "Share of calibrated logs flagged. " + retired(f["retired"]["student_t"]) + ".",
          status=FIXED,
-         tests=["test_false_alarm_rate_is_at_most_5_percent", "test_identical_gaps_still_get_a_verdict",
+         tests=["test_exact_size_of_both_tests_never_exceeds_the_rate", "test_false_alarm_rate_is_at_most_5_percent",
+                "test_identical_gaps_still_get_a_verdict",
                 "test_rare_events_with_no_hits_are_not_flagged"]),
     dict(id="A02", found="round 1, A and B (blocking)",
          title="Parallel writers broke the hash chain for good",
          attack="Two processes appending at once wrote the same sequence number; `verify` then failed forever.",
          today="Each write takes an exclusive file lock around read, check and append.",
-         size=None, status=FIXED, tests=["test_parallel_processes_keep_the_chain"]),
+         size=None, status=FIXED, tests=["test_parallel_processes_keep_the_chain", "test_the_log_only_grows"]),
     dict(id="A03", found="round 1, A (blocking) and B",
          title="The \"overconfident\" verdict could not see an agent that is too extreme, and flipped with wording",
          attack="An agent saying 90% or 10% on coin flips got \"no clear bias\"; \"tests pass: 90%\" and "
@@ -178,7 +183,7 @@ ATTACKS = [
                "problem; `head` and every write are refused; `salvage` copies the readable forecasts to a new "
                "log. (Round 3 found that `list` and `head` did not say so: A36.)",
          size=None, status=FIXED,
-         tests=["test_torn_line_keeps_the_readable_prefix", "test_salvage_copies_the_readable_part_into_a_new_log",
+         tests=["test_verify_catches_every_change_made_without_rehashing", "test_torn_line_keeps_the_readable_prefix",
                 "test_writes_refused_on_a_broken_log", "test_list_and_head_say_when_the_log_was_cut"]),
     dict(id="A23", found="round 2, A and B", title="Every report printed a literal `%%`",
          attack="One line of \"How to read this\" was never formatted, and the README test did not look at that section.",
@@ -265,8 +270,10 @@ ATTACKS = [
          attack="On a log with an unreadable line, `list --open` showed the forecasts before it with no warning, "
                 "and `head` printed a SEQ:HASH of that prefix with the advice to save it. This file said both "
                 "\"say so\"; the test checked only `report`.",
-         today="`list` prints a warning on standard error naming the first problem; `head` refuses.",
-         size=None, status=FIXED, tests=["test_list_and_head_say_when_the_log_was_cut"]),
+         today="`list` prints a warning on standard error naming the first problem; `head` refuses. A test "
+               "applies a generated change to generated logs and checks both each time.",
+         size=None, status=FIXED,
+         tests=["test_verify_catches_every_change_made_without_rehashing", "test_list_and_head_say_when_the_log_was_cut"]),
     dict(id="A37", found="round 3, C", title="A forecast restated in a reply's summary was recorded twice",
          attack="`capture` recorded each copy; the copies are fully linked and double n.",
          today="The same claim twice in one capture stops it with nothing recorded, unless `--again`. "
@@ -343,15 +350,19 @@ ATTACKS = [
          title="A probability very close to a stored value was rounded to it",
          attack="The check added for A30 had a tolerance: a number with thirteen nines was stored as certainty "
                 "and printed back as \"said 100%\", though this file said such numbers are refused.",
-         today="The check uses exact decimal arithmetic on what was written, with no tolerance, for text and "
-               "for Python floats (a float is taken as its shortest decimal form).",
-         size=None, status=FIXED, tests=["test_no_probability_is_rounded_however_close"]),
+         today="The check counts the decimal places of the text that was written, in exact decimal "
+               "arithmetic with no tolerance (a Python float is taken as its shortest decimal form). A test "
+               "generates thousands of strings and checks that what is accepted equals the text.",
+         size=None, status=FIXED,
+         tests=["test_probability_text_is_stored_exactly_or_refused", "test_no_probability_is_rounded_however_close"]),
     dict(id="A48", found="round 4, D (blocking)",
          title="`salvage` dropped every line after the first unreadable one, without a count",
          attack="A junk line in the middle of a log made `salvage` copy only what came before it; intact "
-                "forecasts and outcomes after it were lost, the command exited zero and the new log verified.",
-         today="`salvage` judges each line on its own, keeps every line that is readable and matches its own "
-               "hash, prints how many lines of each kind it left out, and warns when any were.",
+                "forecasts and outcomes after it were lost, the command exited zero and the new log verified. "
+                "In the review's reproduction four of six forecasts and all six outcomes were lost.",
+         today="`salvage` judges each line on its own, keeps the lines that are readable and match their own "
+               "hash, prints how many lines of each kind it left out, and exits with a non-zero code when it "
+               "left out any. What was on those lines is still lost.",
          size=None, status=FIXED,
          tests=["test_salvage_keeps_intact_lines_after_a_bad_one_and_counts_what_it_drops"]),
     dict(id="A49", found="round 4, D", title="`salvage` refused a log whose clock had stepped back, and crashed on an odd note",
@@ -365,14 +376,16 @@ ATTACKS = [
          size=None, status=FIXED, tests=["test_retry_after_salvage_is_still_refused"]),
     dict(id="A51", found="round 4, D", title="A wrapped claim was still cut when its continuation looked like something else",
          attack="An indented continuation that began like a list item or a quote, held the word forecast, or "
-                "was indented with other space characters let the cut claim through.",
+                "was indented with other space characters let the cut claim through: six of the eight wrap "
+                "shapes the review tried were recorded cut.",
          today="Any indented, non-empty line after a forecast line stops the capture unless it is itself a "
                "FORECAST line. Notes under a forecast must not be indented. An unindented continuation is "
                "still not seen (A38).",
          size=None, status=FIXED, tests=["test_any_indented_line_after_a_forecast_stops_the_capture"]),
     dict(id="A52", found="round 4, D", title="`capture` trimmed characters from the end of a claim",
          attack="Trailing underscores, asterisks, backticks and pipes were removed, so a claim ending in a "
-                "name with underscores, a glob or inline code was stored changed.",
+                "name with underscores, a glob or inline code was stored changed: all four such claims the "
+                "review tried.",
          today="The claim is stored as written. Only markup that wraps the whole line is removed, and in a "
                "table row the claim is its own cell.",
          size=None, status=FIXED, tests=["test_the_claim_is_stored_as_written"]),
@@ -383,7 +396,7 @@ ATTACKS = [
          size=None, status=FIXED, tests=["test_restated_quoted_and_withdrawn_lines_stop_the_capture"]),
     dict(id="A54", found="round 4, D", title="Quoted, withdrawn and example lines were recorded as the agent's own",
          attack="A quoted forecast of another agent, a struck-through forecast and the instruction echoed "
-                "back were all recorded under the agent's name.",
+                "back were all recorded under the agent's name: all five such lines the review tried.",
          today="A quoted line, a struck-through line and a claim that is a placeholder stop the capture. "
                "Still recorded, and declared: a FORECAST line inside a code block, and a line that denies "
                "itself in words (\"this is not my FORECAST: ...\"). `capture` attributes every FORECAST line "
@@ -418,6 +431,10 @@ ATTACKS = [
          size=None, status=DECLARED, tests=["test_results_file_matches_a_fresh_run_of_sampled_rows"]),
 ]
 
+for _a in ATTACKS:
+    if _a["id"] in EXPERIMENTAL_IDS:
+        _a["status"] = EXPERIMENTAL
+
 
 def render(res, f):
     out = ["# Attacks", "",
@@ -427,17 +444,23 @@ def render(res, f):
            "no context, and was asked to make the tool give a false answer or to find a claim the code does not "
            "keep. Round 1 looked at version 0.1.0 and round 2 at 0.2.0, two reviewers each (A and B below); "
            "rounds 3 and 4 (one reviewer each, C and D) looked at the first and second commits of 0.4.0, and "
-           "their findings are fixed or declared in the same version. Round 4 found two blocking defects, so "
-           "the last full review of this code did not come back clean; the fixes below have not been reviewed "
-           "blind. No human statistician has audited it.", "",
-           "Every finding that could change an answer is listed, with what happens today. \"Measured size\" comes "
+           "their findings are answered in the same version. Rounds 3 and 4 found three blocking defects, "
+           "all in `capture`, `salvage` and in sentences wider than the code; after round 4 those commands "
+           "were marked experimental and the sentences about the core were cut down to what a generated test "
+           "walks. No human statistician has audited it.", "",
+           "The findings that could change an answer are listed, with what happens today; small ones are "
+           "grouped. \"Measured size\" comes "
            "from `python3 benchmarks/false_alarm.py` (%d seeded logs per row, a tenth of that for rows of 1,000+ "
            "forecasts and for repeated looks); the tests the earlier versions used are kept in "
            "`benchmarks/retired.py` only so that their size can be measured here. Each row has its own seed, so "
            "a setup that appears in two tables has two slightly different figures. Descriptions of what a "
            "review did are in words, not figures." % res["runs"], "",
-           "Status: **fixed** (the reproduction the review gave no longer works, and the tests named check "
-           "it; a variation found later is listed as its own entry), **declared limit** (it still works; the README says "
+           "Status: **fixed** is used only for the core (`add`, `resolve`, `correct`, `report`, `verify`, "
+           "`list`, `head`): the reproduction the review gave no longer works and the tests named check it. "
+           "**known limit, experimental feature** is used for everything about `capture`, `salvage`, "
+           "`import` and `--cluster`: the entry says what happens today in the cases its tests cover, and "
+           "nothing more is promised, because each fix there was reopened by a variation in the next review. "
+           "**declared limit** (it still works; the README says "
            "so, with its size where there is one), **experimental** (the feature is kept but is outside the "
            "verdict guarantee), **open**.", ""]
     counts = {}
@@ -449,7 +472,8 @@ def render(res, f):
         out += ["## %s · %s" % (a["id"], a["title"]), "",
                 "- **Found by:** %s" % a["found"],
                 "- **Attack:** %s" % a["attack"],
-                "- **Today (%s):** %s" % (a["status"], a["today"]),
+                ("- **Today, in the cases its tests cover (%s):** %s" if a["status"] == EXPERIMENTAL
+                 else "- **Today (%s):** %s") % (a["status"], a["today"]),
                 "- **Measured size:** %s" % (a["size"](res, f) if a["size"] else "not a rate."),
                 "- **Tests:** %s" % (", ".join("`%s`" % t for t in a["tests"]) if a["tests"] else "none."), ""]
     return "\n".join(out)
